@@ -525,6 +525,13 @@
   Other Tizen apps (VibeLight, tizen-steam-link) say the TV switches at app START with this key; before Tizen 9 the WASM player's ultra low
   latency mode also switches it (needs video streaming, not usable for My PC); Moonlight 5.0 found the key had no effect on Tizen 5.0 and uses
   native `libavoc` `avoc_set_game_mode` (not reachable from a web app). Not proven on imad's TV yet.
+  **Build 199 (imad 2026-11-29: "it has the new wgt; make it start Game Mode as soon as My PC starts")**: the key alone did nothing, and
+  Samsung's guide says "Game mode uses WebRTC", so `GameMode.init()` (main.js, desktop AND game page) plays a **Game Mode stream** from the
+  start: loopback RTCPeerConnection pair in the page, 960x540 canvas at 15 fps (`maintain-resolution`), one silent audio track (the guide's
+  single audio + video track in one `<video>`), the guide's `a=imageattr` lines (FHD / UHD by `isUdPanelSupported`) on the offer, in a 2 px
+  `#gm-stream` video bottom right. Only where `hasKey()` is true (tests: `window.MYPC_GM_FORCE`); tracks disabled while hidden; stops while
+  `webapis.avplay` is open (open / close wrapped) and comes back after. Control Panel > Gaming: switch Game Mode (TV-wide `arc_dev_gamemode`,
+  on by default) + rows "This TV" and "Game Mode stream" (off / starting / playing / paused / failed + why). Not proven on a real TV.
 - **Error reports (API 11)**: `js/core/reports.js` saves to Firestore `errors` (TTL `exp` 30 days, rules + index in `firebase/`): app load /
   start failures and timeouts from `game-host.js` (with why: no SDK answer, no `ready()`, given up), uncaught errors of built-in games, the
   SDK's reports (uncaught, rejections, failed files, handler throws, `MyPC.fail`, `MyPC.report`; sent even before `MyPC.init`), and My PC's

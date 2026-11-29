@@ -175,7 +175,9 @@
             out.push({ kind: 'action', label: t('asEach'), desc: t('asEachDesc'), run: function () { sub = 'appsets'; var f = renderMain(1); if (f) Focus.focus(f); } });
             out.push({ kind: 'toggle', label: t('allKeys'), desc: t('allKeysDesc'), get: function () { return Store.get('app_keys', true) !== false; }, set: function (v) { Store.set('app_keys', !!v); } });
             // the TV's Game Mode (js/core/game-mode.js): set by the package's config.xml, no switch Samsung lets an app use while it runs
-            out.push({ kind: 'info', label: t('gmTitle'), value: t('gm_' + GameMode.status()) + (GameMode.details() ? ' (' + GameMode.details() + ')' : '') });
+            out.push({ kind: 'toggle', label: t('gmTitle'), desc: t('gmDesc'), get: function () { return GameMode.enabled(); }, set: function (v) { GameMode.setEnabled(v); } });
+            out.push({ kind: 'info', label: t('gmTv'), value: t('gm_' + GameMode.status()) + (GameMode.details() ? ' (' + GameMode.details() + ')' : '') });
+            out.push({ kind: 'info', label: t('gmStream'), value: t('gms_' + GameMode.stream().state) + (GameMode.stream().why ? ' (' + GameMode.stream().why + ')' : '') });
             lines = t('gmText');
             for (i = 0; i < lines.length; i++) out.push({ kind: 'text', value: lines[i] });
             lines = t('controlsText');
@@ -1092,6 +1094,7 @@
     }
 
     // a controller came or went, or a keyboard / mouse was used: redraw the Devices page
+    var gmHooked = false;
     function onDevices() { if (main && (page === 'devices' || page === 'gaming')) rerender(); }
 
     // the Updater changed (progress, result): redraw the page
@@ -1466,6 +1469,7 @@
             body.appendChild(nav); body.appendChild(main); body.appendChild(home);
             Updater.onChange(onUpdater);
             Input.onDevices(onDevices);
+            if (!gmHooked) { gmHooked = true; GameMode.onChange(function () { if (main && page === 'gaming' && !sub) onDevices(); }); }
             Controllers.onChange(onCtrl);
             if (!page) return showHome();
             home.hidden = true;

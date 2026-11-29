@@ -7205,8 +7205,13 @@ async function padTests(browser, base) {
         'Control Panel > Gaming shows the controller: Nintendo Switch Pro Controller, its button names, USB id 057e:2009, nothing swapped on a TV (it sends A first)');
     if (shots) await page.screenshot({ path: path.join(shots, 'pads-1-gaming-switch-pro.png') });
     // the TV's Game Mode row (js/core/game-mode.js, package 3.2.0): an info row, its value from GameMode.status()
+    // the Game Mode stream (build 199): forced here (the fake TV has no app metadata), a loopback WebRTC video must play
+    const gs = await page.evaluate(async () => { window.MYPC_GM_FORCE = true; GameMode.start(); for (let i = 0; i < 40 && GameMode.stream().state !== 'playing' && GameMode.stream().state !== 'failed'; i++) await new Promise((r) => setTimeout(r, 250)); const v = document.getElementById('gm-stream'); const st = GameMode.stream(); return { st, w: v && v.videoWidth, tracks: v && v.srcObject.getTracks().length }; });
+    check(gs.st.state === 'playing' && gs.w === 960 && gs.tracks === 2, 'Game Mode stream: a 960 x 540 loopback WebRTC video with one audio + one video track plays in a 2 px <video> (' + JSON.stringify(gs) + ')');
+    const gsOff = await page.evaluate(() => { GameMode.setEnabled(false); const r = { st: GameMode.stream().state, el: !!document.getElementById('gm-stream'), pref: localStorage.getItem('arc_dev_gamemode') }; GameMode.setEnabled(true); GameMode.stop(); return r; });
+    check(gsOff.st === 'off' && !gsOff.el && gsOff.pref === 'false', 'turning Game Mode off stops the stream and removes its video (' + JSON.stringify(gsOff) + ')');
     const gm = await page.evaluate(() => GameMode.status());
-    check(gm === 'on' && /Game Mode\s*Requested from the TV[^\n]*\s*Game Mode is the TV's own low latency picture/.test(txt) && /holding the Play \/ Pause button/.test(txt),
+    check(gm === 'on' && /Game Mode\s*Asks the TV for its Game Mode[^\n]*\s*On\s*This TV\s*Ready/.test(txt) && /Game Mode stream\s*Off/.test(txt) && /holding the Play \/ Pause button/.test(txt),
         'Control Panel > Gaming shows Game Mode: On on the (fake) TV with this package, and what it does (' + gm + ')');
     // on a TV the Switch Pro sends its buttons by LETTER (A = 0, B = 1, X = 2, Y = 3): A = OK, B = Back (owner decision 2026-11-11)
     const held = () => page.evaluate(() => ['jump', 'confirm', 'run', 'cancel'].filter((a) => Input.isDownDev('pad0', a)).sort().join());
