@@ -7210,6 +7210,18 @@ async function padTests(browser, base) {
     check(gs.st.state === 'playing' && gs.w === 960 && gs.tracks === 2, 'Game Mode stream: a 960 x 540 loopback WebRTC video with one audio + one video track plays in a 2 px <video> (' + JSON.stringify(gs) + ')');
     const gsOff = await page.evaluate(() => { GameMode.setEnabled(false); const r = { st: GameMode.stream().state, el: !!document.getElementById('gm-stream'), pref: localStorage.getItem('arc_dev_gamemode') }; GameMode.setEnabled(true); GameMode.stop(); return r; });
     check(gsOff.st === 'off' && !gsOff.el && gsOff.pref === 'false', 'turning Game Mode off stops the stream and removes its video (' + JSON.stringify(gsOff) + ')');
+    // Play / Pause goes to the TV while a game runs (build 200): released on the game page, an app asking for media keys takes it back
+    const pk = await page.evaluate(() => {
+        const log = [], tvi = window.tizen.tvinputdevice;
+        tvi.registerKey = (n) => log.push('+' + n); tvi.unregisterKey = (n) => log.push('-' + n); tvi.registerKeyBatch = (l) => log.push('b' + l.join('|'));
+        Input.releasePlayKeys();
+        const rel = Input.playKeysReleased();
+        tvi.registerKey('MediaPlayPause'); tvi.registerKey('ChannelUp'); tvi.registerKeyBatch(['MediaPlayPause', 'Guide']);
+        Input.takePlayKeys();
+        return { rel, back: !Input.playKeysReleased(), log: log.join(',') };
+    });
+    check(pk.rel && pk.back && pk.log === '-MediaPlayPause,-MediaPlay,-MediaPause,+ChannelUp,bGuide,+MediaPlayPause,+MediaPlay,+MediaPause',
+        'game page: Play / Pause is given back to the TV (never registered again meanwhile), and taken back for a media app (' + pk.log + ')');
     const gm = await page.evaluate(() => GameMode.status());
     check(gm === 'on' && /Game Mode\s*Asks the TV for its Game Mode[^\n]*\s*On\s*This TV\s*Ready/.test(txt) && /Game Mode stream\s*Off/.test(txt) && /holding the Play \/ Pause button/.test(txt),
         'Control Panel > Gaming shows Game Mode: On on the (fake) TV with this package, and what it does (' + gm + ')');
