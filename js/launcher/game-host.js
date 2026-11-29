@@ -378,7 +378,9 @@ var GameHost = (function () {
                 case 'pause': if (state === 'running') openPause(); break;
                 case 'exit': setTimeout(exit, 0); break;
                 // keys pressed while the frame has focus (mouse click on a PC): routed like our own
-                case 'key': Input.onKey({ keyCode: +d.keyCode, repeat: !!d.repeat, preventDefault: function () {} }, !!d.down); break;
+                // a key pressed while the app's frame has the focus (a mouse click on a PC). Only then: a real key never reaches the frame
+                // otherwise, so anything else is the app's own made-up key (an SDK older than build 197 sent those too: every press twice)
+                case 'key': if (!d.down || document.activeElement === iframe) Input.onKey({ keyCode: +d.keyCode, repeat: !!d.repeat, preventDefault: function () {} }, !!d.down); break;
             }
         }
         window.addEventListener('message', onMsg);
