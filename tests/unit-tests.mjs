@@ -667,6 +667,9 @@ console.log('\n11. GameMode: the TV Game Mode key in config.xml, status per TV /
     check(mk(tv('8.0', pv)).status() === 'on', 'a 2024 TV with this package (' + pv + '): on');
     check(mk(tv('8.0', '3.1.0')).status() === 'package', 'package 3.1.0: needs the new package');
     check(mk(tv('6.0', pv)).status() === 'tv', 'a 2021 TV (Tizen 6.0): not on this TV');
+    const tvMd = (md) => ({ tizen: { systeminfo: { getCapability: () => '8.0' }, application: { getAppInfo: () => ({ version: pv }), getCurrentApplication: () => ({ appInfo: { id: 'MyPCgeeks1.MyPC' } }), getAppMetaData: () => md } } });
+    check(mk(tvMd([{ key: 'http://samsung.com/tv/metadata/use.game.mode', value: 'true' }])).status() === 'on', 'the installed package has the key: on');
+    check(mk(tvMd([{ key: 'http://samsung.com/tv/metadata/multitasking.support', value: 'true' }])).status() === 'package', 'the installed package lacks the key (even with version ' + pv + '): needs the new package');
     const G = mk({});
     check(G._newer('3.2.0', [3, 2, 0]) && G._newer('3.10.1', [3, 2, 0]) && !G._newer('3.1.9', [3, 2, 0]) && G._newer('4.0.0', [3, 2, 0]), 'version compare');
 }

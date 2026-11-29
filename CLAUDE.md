@@ -519,7 +519,12 @@
   no privilege, 2022+ TVs / Web Engine M85+; Seller Office refuses it for apps that also target older TVs) lets the TV use Game Mode for
   ALL of My PC. Samsung documents NO JavaScript call to switch it per game while running, so Control Panel > Gaming shows a status row
   (`js/core/game-mode.js` `GameMode.status()`: on / package (older than 3.2.0) / tv (Tizen < 6.5) / none), not a switch; turning it off is in
-  the TV's own Game Mode Settings. Needs the new .wgt. Not proven on a real TV yet. Tests: unit section 11, `MYPC_ONLY=pads`.
+  the TV's own Game Mode Settings. Needs the new .wgt. Tests: unit section 11, `MYPC_ONLY=pads`.
+  **Build 198 (imad 2026-11-29: "it does nothing; GeForce NOW makes the TV show a Game Mode message")**: the status now reads the INSTALLED
+  package's metadata (`tizen.application.getAppMetaData`, `GameMode.hasKey()`; missing = 'package') and shows the package + Tizen version.
+  Other Tizen apps (VibeLight, tizen-steam-link) say the TV switches at app START with this key; before Tizen 9 the WASM player's ultra low
+  latency mode also switches it (needs video streaming, not usable for My PC); Moonlight 5.0 found the key had no effect on Tizen 5.0 and uses
+  native `libavoc` `avoc_set_game_mode` (not reachable from a web app). Not proven on imad's TV yet.
 - **Error reports (API 11)**: `js/core/reports.js` saves to Firestore `errors` (TTL `exp` 30 days, rules + index in `firebase/`): app load /
   start failures and timeouts from `game-host.js` (with why: no SDK answer, no `ready()`, given up), uncaught errors of built-in games, the
   SDK's reports (uncaught, rejections, failed files, handler throws, `MyPC.fail`, `MyPC.report`; sent even before `MyPC.init`), and My PC's

@@ -7206,7 +7206,7 @@ async function padTests(browser, base) {
     if (shots) await page.screenshot({ path: path.join(shots, 'pads-1-gaming-switch-pro.png') });
     // the TV's Game Mode row (js/core/game-mode.js, package 3.2.0): an info row, its value from GameMode.status()
     const gm = await page.evaluate(() => GameMode.status());
-    check(gm === 'on' && /Game Mode\s*On\s*Game Mode is the TV's own low latency picture/.test(txt),
+    check(gm === 'on' && /Game Mode\s*Requested from the TV[^\n]*\s*Game Mode is the TV's own low latency picture/.test(txt) && /holding the Play \/ Pause button/.test(txt),
         'Control Panel > Gaming shows Game Mode: On on the (fake) TV with this package, and what it does (' + gm + ')');
     // on a TV the Switch Pro sends its buttons by LETTER (A = 0, B = 1, X = 2, Y = 3): A = OK, B = Back (owner decision 2026-11-11)
     const held = () => page.evaluate(() => ['jump', 'confirm', 'run', 'cancel'].filter((a) => Input.isDownDev('pad0', a)).sort().join());
