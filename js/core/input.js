@@ -100,7 +100,53 @@ var Input = (function () {
     var externalPoll = false, rafId = 0;
     var supportsPads = !!(navigator.getGamepads || navigator.webkitGetGamepads);
 
+    // A controller's press that the TV ALSO sends as a remote key (owner report 2026-11-29, build 197: "one press is detected as two and
+    // the B button opens My PC's menu"). Samsung TVs can turn a controller's A / B / D-pad into the remote's OK / Back / arrows on top
+    // of the Gamepad API: one press = two actions, and B = the remote's Back (My PC's menu). On a TV, while a real controller is
+    // connected, those keys wait MIRROR_MS: a press of the same action on a controller just before or meanwhile = the key is dropped
+    // (its repeats and release too). The remote alone (no controller, or one lying still) only waits MIRROR_MS.
+    var MIRROR_ON = /Tizen|SMART-TV/i.test(navigator.userAgent || '') || !!window.MYPC_PAD_KEYS, MIRROR_MS = +(window.MYPC_PAD_KEYS_MS || 90);
+    var MIRROR = { 13: ['confirm', 'jump'], 10009: ['cancel'], 37: ['left'], 38: ['up'], 39: ['right'], 40: ['down'] };
+    var padPressAt = {}, mirrorWait = {}, mirrorDrop = {};
+    function realPadOn() {
+        var list = [];
+        try { list = (navigator.getGamepads || navigator.webkitGetGamepads).call(navigator) || []; } catch (e) {}
+        for (var i = 0; i < list.length; i++) if (list[i] && list[i].connected && list[i].index < 100) return true;
+        return false;
+    }
+    function padPressed(action) {
+        var t = Date.now(), c;
+        padPressAt[action] = t;
+        for (c in mirrorWait) if (mirrorWait.hasOwnProperty(c) && MIRROR[c].indexOf(action) >= 0) {
+            clearTimeout(mirrorWait[c].t);
+            if (!mirrorWait[c].up) mirrorDrop[c] = true;          // still held: its repeats and release are dropped too
+            delete mirrorWait[c];
+        }
+    }
+    function noop() {}
+    // true = the key is taken care of here (waiting, or dropped)
+    function mirrored(e, code, down) {
+        var acts = MIRROR[code], i;
+        if (down) {
+            if (mirrorDrop[code] || mirrorWait[code]) return true;
+            if (!realPadOn()) return false;
+            for (i = 0; i < acts.length; i++) if (Date.now() - (padPressAt[acts[i]] || 0) < MIRROR_MS * 2) { mirrorDrop[code] = true; return true; }
+            mirrorWait[code] = { up: false, t: setTimeout(function () {
+                var w = mirrorWait[code];
+                if (!w) return;
+                delete mirrorWait[code];
+                onKey({ keyCode: code, repeat: false, mirror: 1, preventDefault: noop }, true);
+                if (w.up) onKey({ keyCode: code, repeat: false, mirror: 1, preventDefault: noop }, false);
+            }, MIRROR_MS) };
+            return true;
+        }
+        if (mirrorDrop[code]) { delete mirrorDrop[code]; return true; }
+        if (mirrorWait[code]) { mirrorWait[code].up = true; return true; }
+        return false;
+    }
+
     function emit(action, pressed, repeat, dev) {
+        if (pressed && !repeat && MIRROR_ON && /^pad\d{1,2}$/.test(dev)) padPressed(action);
         if (pressed) lastDev = dev;
         if (handler) handler(action, pressed, !!repeat, dev);
     }
@@ -149,6 +195,7 @@ var Input = (function () {
     function onKey(e, down) {
         var code = e.keyCode, acts = KEYMAP[code], i, dev = KEYS2[code] ? 'keys2' : 'keys';
         if (typing(e, down)) return;
+        if (MIRROR_ON && MIRROR[code] && !e.mirror && mirrored(e, code, down)) { if (e.preventDefault) e.preventDefault(); return; }
         // the profile's remote shortcuts (js/launcher/shortcuts.js) go first: a mapped button does only its shortcut
         if (keyHook && keyHook(code, down, e)) { if (code >= 400 || code === 19) setDevice('remote'); if (e.preventDefault) e.preventDefault(); return; }
         // an app that maps the buttons itself (MyPC.buttons): its keys go only to it, by name (a release follows its own press)

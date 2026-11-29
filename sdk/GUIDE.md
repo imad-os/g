@@ -439,6 +439,11 @@ Actions: `left right up down` (directions), `jump` and `confirm` (OK / Enter / S
 - `repeat` is `true` for auto-repeat of a held direction: use it for menus, ignore it in play.
 - `dev` is the device: `'keys'` (remote or arrows), `'keys2'` (second keyboard player: W A S D, F, G)
   or `'pad0'`..`'pad3'`. Use it for local multiplayer (one hero per device).
+- **One press = one action.** Each press of the remote or a controller comes once. If your game turns `onInput` into
+  keyboard events of its own (`dispatchEvent(new KeyboardEvent(...))`), those stay inside your page: My PC never takes
+  them back as new presses (SDK of build 197+; before, every press came twice and a made-up Back opened My PC's menu).
+  A Samsung TV that also sends a controller's A / B / D-pad as the remote's OK / Back / arrows is handled by My PC:
+  you still get the press once, and a controller's B is never My PC's Back.
 - **Every action MUST be reachable with the TV remote alone:** arrows + OK. Don't rely on
   `run`/`cancel` (the remote has no such buttons), and never require a mouse, touch or text typing.
 - **Text fields are typing, not actions.** While one of your `<input>` / `<textarea>` / contenteditable has the focus,

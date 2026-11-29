@@ -421,6 +421,10 @@ var MyPC = (function () {
 
     function forwardKey(e, isDown) {
         if (!hosted || !info) return;
+        // only a real key of the person (owner report 2026-11-29, build 197: "one press is detected as two and B opens My PC's menu"):
+        // a game that turns My PC's actions into keyboard events of its own (dispatchEvent) must never get them back from My PC as
+        // new presses (every press came twice, or looped; a made-up Back key became My PC's Back and opened its menu)
+        if (e.isTrusted === false) return;
         // typing in the app's own text field: keys stay in the field (Esc / the TV's Back still reach My PC)
         var t = e.target, tag = t && t.tagName;
         if ((tag === 'TEXTAREA' || (t && t.isContentEditable) || (tag === 'INPUT' && !/^(checkbox|radio|button|submit|reset|range|file|color|image)$/i.test(t.type || ''))) && e.keyCode !== 27 && e.keyCode !== 10009) return;

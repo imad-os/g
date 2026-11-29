@@ -341,6 +341,13 @@
   **Android app** `android-controller/` (APK "My PC": Java WebView shell of the hosted My PC, opens the desktop like any app; old 1.x APKs open `?ctrl=1`): phone Back = TV Back (`Input.systemBack`), exit = `MyPCNative.exit`; native sensors / QR / screen-off link
   through `window.MyPCNative` + `assets/bridge.js`; build with `android-controller/build.ps1` (JDK + SDK in `%USERPROFILE%\.tooling`), commit
   the rebuilt `My-PC.apk` (+ the same file as old name `My-PC-Controller.apk`; build.ps1 also bumps `build`, which the Get the app link carries, so commit app-manifest.json with it); the signing key lives outside the repo (`.tooling\keys`), never commit it.
+- **One press = one action (owner report 2026-11-29, build 197: "one press is detected as two and B opens My PC's menu")**: the SDK's
+  `forwardKey` sent the app's OWN synthetic key events (games that turn `onInput` into `dispatchEvent(KeyboardEvent)`) to My PC as
+  real presses: every press came back twice (or looped), a made-up Back = My PC's Back = the menu. Now only `isTrusted` keys, and
+  `game-host.js` takes a `key` message only while the app's frame has the focus (older SDK copies). And on the TV (`Tizen` in the UA,
+  tests `window.MYPC_PAD_KEYS`) `Input` drops a remote OK / Back / arrow that a real controller pressed the same action for within
+  ~90 ms (Samsung can send a pad's A / B / D-pad as keys too): those keys wait `MIRROR_MS` while a controller is connected
+  (`mirrored()` in input.js). Never let a controller's B become the remote's Back. Tests: `MYPC_ONLY=input` (section 57).
 - **Which controller (owner report 2026-11-11, build 156, API 20)**: `js/core/pad-info.js` (`PadInfo.detect(id, mapping)` -> brand / model /
   layout `nintendo` | `xbox` | `playstation` | `other` from the USB vendor:product in the gamepad id; `PadInfo.label(info, i)` = the name PRINTED
   on that pad). Button order: see "A = OK by letter" below.

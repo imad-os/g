@@ -400,6 +400,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'speedy') { await speedyTests(browser, base); await speedyDriveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'open') { await openTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'copy') { await copyTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -7584,6 +7585,121 @@ MyPC.init({ onInit() {
     siteDown = true; db.down = true;
     o = await open();
     check(!/^about:/.test(o.url) && o.state !== 'running', 'switched off: the USB copy is never used ' + JSON.stringify([o.url, o.state]));
+    await page.context().close();
+}
+
+// 57. One press = one action in an installed app and a built-in game (owner report 2026-11-29: "one press is detected as two and B
+// opens My PC's menu"). MYPC_ONLY=input runs only these.
+async function inputTests(browser, base) {
+    console.log('57. One press = one action (remote, controller A / B) in an installed app (online and from its USB copy) and a built-in game; B never opens My PC\'s menu');
+    const D = '/opt/media/USBDriveA1', APP = 'https://tester.github.io/keys/';
+    const files = {
+        'index.html': `<!doctype html><meta charset=utf-8><title>Keys</title><body style="margin:0;background:#174;color:#fff;font:44px sans-serif;padding:60px">
+<script src="https://imad-os.github.io/g/sdk/mypc-sdk.js"></script><p id=d>Keys</p><script src="game.js"></script>`,
+        'game.js': `window.__in = []; window.__raw = [];
+document.addEventListener('keydown', (e) => __raw.push('k' + e.keyCode));
+// like many games: My PC's actions are turned into the game's own keyboard events (synthetic, on the app's document)
+const KC = { confirm: 13, cancel: 27, left: 37, up: 38, right: 39, down: 40 };
+const synth = (a, p) => { const k = KC[a]; if (!k) return; const e = new KeyboardEvent(p ? 'keydown' : 'keyup', { bubbles: true }); Object.defineProperty(e, 'keyCode', { get: () => k }); document.dispatchEvent(e); };
+MyPC.init({ onInit() { window.__ok = 1; MyPC.ready(); }, onInput(a, p, r) { if (p && !r) __in.push(a); synth(a, p); } });`,
+        'mypc-app.json': JSON.stringify({ mypc: 1, id: 'keys', name: 'Keys', type: 'game', entry: 'index.html', version: '1.0.0' })
+    };
+    const sha = (b) => crypto.createHash('sha1').update(b).digest('hex');
+    const db = { apps: { keys: { id: 'keys', name: 'Keys', url: APP, entry: APP + 'index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 1, config: {} } } };
+    const page = await newPage(browser, base, db);
+    const ctx = page.context();
+    let usbSeed = {};
+    await ctx.route('https://usb-seed.test/seed', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(usbSeed) }));
+    const snapshot = async () => { const d = await page.evaluate(() => window.__usb ? window.__usb.dump() : null).catch(() => null); if (d) usbSeed = d; };
+    await ctx.addInitScript(USB_MOCK, D);
+    await ctx.addInitScript(() => {
+        if (window.top !== window) return;
+        const b = []; for (let k = 0; k < 18; k++) b.push({ pressed: false, value: 0 });
+        window.__pads = [{ index: 0, id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 02fd)', connected: true, mapping: 'standard', buttons: b, axes: [0, 0, 0, 0], timestamp: 1 }];
+        navigator.getGamepads = () => window.__pads;
+        window.__gp = (i, v) => { b[i].value = v; b[i].pressed = v > 0.5; window.__pads[0].timestamp++; };
+    });
+    await page.addInitScript((a) => { if (window.top !== window) return; if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: 'keys', at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, db.apps.keys);
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    await ctx.route(APP + '**', (r) => {
+        const u = new URL(r.request().url()), rel = decodeURIComponent(u.pathname.slice('/keys/'.length)) || 'index.html', f = files[rel];
+        if (f === undefined) return r.fulfill({ status: 404, headers: { 'Access-Control-Allow-Origin': '*' }, body: '' });
+        r.fulfill({ status: 200, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': TYPES[path.extname(rel)] || 'application/octet-stream' }, body: f });
+    });
+    await ctx.route('https://api.github.com/repos/**', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' },
+        body: JSON.stringify({ sha: 'aaaaaaa1111', tree: Object.keys(files).map((p) => ({ path: p, type: 'blob', size: Buffer.from(files[p]).length, sha: sha(files[p]) })), truncated: false }) }));
+    const appFrame = () => page.frames().find((f) => f !== page.mainFrame() && /tester\.github\.io|^about:(srcdoc|blank)/.test(f.url()));
+    const press = async (how) => {
+        if (how === 'enter') await page.keyboard.press('Enter');
+        else { await page.evaluate((i) => window.__gp(i, 1), how); await page.waitForTimeout(120); await page.evaluate((i) => window.__gp(i, 0), how); }
+        await page.waitForTimeout(250);
+    };
+    const run = async (label) => {
+        await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 60000 }).catch(() => {});
+        const f = appFrame();
+        await f.waitForFunction(() => window.__ok === 1, null, { timeout: 10000 }).catch(() => {});
+        await page.waitForTimeout(300);
+        await page.evaluate(() => window.dispatchEvent(new Event('gamepadconnected')));
+        await page.waitForTimeout(100);
+        await f.evaluate(() => { __in.length = 0; __raw.length = 0; });
+        await press('enter'); await press(0); await press(1); await press(1);
+        const got = await f.evaluate(() => ({ in: __in.slice(), raw: __raw.slice() }));
+        const st = await page.evaluate(() => GameHost.state());
+        const want = 'confirm,jump,jump,confirm,run,cancel,run,cancel';
+        console.log('    ' + label + ': ' + JSON.stringify(got) + ' ' + st + ' ' + f.url().slice(0, 40));
+        check([...got.in].sort().join() === want.split(',').sort().join() && st === 'running',
+            label + ': OK, A, B, B = each action once, B twice never opens My PC\'s menu ' + JSON.stringify([got, st]));
+        // the TV sends the controller's press as a remote key too (Samsung: A = OK 13, B = Back 10009), before or after the pad is read
+        await f.evaluate(() => { __in.length = 0; });
+        const key = (c, d) => page.evaluate(([c, d]) => Input.onKey({ keyCode: c, repeat: false, preventDefault() {} }, d), [c, d]);
+        for (const [btn, code, keyFirst] of [[0, 13, true], [0, 13, false], [1, 10009, true], [1, 10009, false], [1, 10009, true]]) {
+            if (keyFirst) { await key(code, true); await page.evaluate((i) => window.__gp(i, 1), btn); }
+            else { await page.evaluate((i) => window.__gp(i, 1), btn); await page.waitForTimeout(40); await key(code, true); }
+            await page.waitForTimeout(120);
+            await key(code, false); await page.evaluate((i) => window.__gp(i, 0), btn);
+            await page.waitForTimeout(150);
+        }
+        const mir = await f.evaluate(() => __in.slice());
+        const st2 = await page.evaluate(() => GameHost.state());
+        check(mir.join() === 'jump,confirm,jump,confirm,run,cancel,run,cancel,run,cancel' && st2 === 'running',
+            label + ': a controller press the TV also sends as OK / Back counts once; B (Back) three times never opens My PC\'s menu ' + JSON.stringify([mir, st2]));
+        // the remote alone (the controller lying still): its OK and Back still work, a moment later
+        await f.evaluate(() => { __in.length = 0; });
+        await key(13, true); await key(13, false); await page.waitForTimeout(200);
+        await key(10009, true); await key(10009, false); await page.waitForTimeout(200);
+        check((await f.evaluate(() => __in.join())) === 'confirm,jump,cancel', label + ': the remote\'s OK and Back alone still reach the app ' + await f.evaluate(() => __in.join()));
+        return f;
+    };
+    await page.addInitScript(() => { window.MYPC_PAD_KEYS = 1; });
+    // installed (default "Opens from: USB"): the first open installs it on the drive, then it opens from there
+    await page.goto(base + 'index.html?play=app-keys');
+    let f = await run('installed copy from USB (first open)');
+    await snapshot();
+    await page.goto(base + 'index.html?play=app-keys');
+    f = await run('installed copy from USB');
+    // the frame got the focus (a click / the app focused itself): still once
+    await f.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); });
+    await page.evaluate(() => document.querySelector('#game-frame-box iframe').focus());
+    await run('installed copy from USB, frame focused');
+    await page.evaluate(() => GameHost.setAppPref('app-keys', 'run', 'online'));
+    await snapshot();
+    await page.goto(base + 'index.html?play=app-keys');
+    await run('online');
+    // a built-in game: the controller's B that the TV also sends as Back is the game's B, never My PC's menu; the remote's Back still is
+    await page.goto(base + 'index.html?play=blocks');
+    await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 30000 }).catch(() => {});
+    await page.waitForTimeout(300);
+    const k2 = (c, d) => page.evaluate(([c, d]) => Input.onKey({ keyCode: c, repeat: false, preventDefault() {} }, d), [c, d]);
+    await page.evaluate(() => window.__gp(1, 1)); await page.waitForTimeout(40); await k2(10009, true); await page.waitForTimeout(120);
+    await k2(10009, false); await page.evaluate(() => window.__gp(1, 0)); await page.waitForTimeout(150);
+    await k2(10009, true); await page.evaluate(() => window.__gp(1, 1)); await page.waitForTimeout(120);
+    await k2(10009, false); await page.evaluate(() => window.__gp(1, 0)); await page.waitForTimeout(150);
+    const bg = await page.evaluate(() => GameHost.state());
+    await k2(10009, true); await k2(10009, false); await page.waitForTimeout(250);
+    const bt = await page.evaluate(() => GameHost.state());
+    check(bg === 'running' && bt === 'paused', 'built-in game: the controller\'s B (also sent by the TV as Back) never opens My PC\'s menu; the remote\'s Back does ' + JSON.stringify([bg, bt]));
+    check(!page.errors.length, 'no page errors ' + page.errors.join(' | '));
     await page.context().close();
 }
 
