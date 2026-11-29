@@ -671,6 +671,10 @@ console.log('\n11. GameMode: the TV Game Mode key in config.xml, status per TV /
     check(mk(tvMd([{ key: 'http://samsung.com/tv/metadata/use.game.mode', value: 'true' }])).status() === 'on', 'the installed package has the key: on');
     check(mk(tvMd([{ key: 'http://samsung.com/tv/metadata/multitasking.support', value: 'true' }])).status() === 'package', 'the installed package lacks the key (even with version ' + pv + '): needs the new package');
     const G = mk({});
+    const sdp = ['v=0', 'm=audio 9 UDP/TLS/RTP/SAVPF 111', 'a=rtpmap:111 opus/48000/2', 'm=video 9 UDP/TLS/RTP/SAVPF 96 102', 'a=rtpmap:96 VP8/90000', 'a=rtpmap:97 rtx/90000', 'a=rtpmap:102 H264/90000', ''].join('\r\n');
+    const ia = G._imageattr(sdp);
+    check(/a=rtpmap:96 VP8\/90000\r\na=imageattr:96 send \[x=\[960:1920\],y=\[540:1080\],fps=\[60:60\]\]/.test(ia) && /a=imageattr:102 send/.test(ia) && !/imageattr:111|imageattr:97/.test(ia),
+        'the Game Mode stream offer gets Samsung\'s a=imageattr line (FHD 1920 x 1080 max, 60 fps) on each video codec, not audio / rtx');
     check(G._newer('3.2.0', [3, 2, 0]) && G._newer('3.10.1', [3, 2, 0]) && !G._newer('3.1.9', [3, 2, 0]) && G._newer('4.0.0', [3, 2, 0]), 'version compare');
 }
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall unit checks passed');

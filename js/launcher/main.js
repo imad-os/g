@@ -300,6 +300,7 @@ var App = (function () {
             Widgets.background();                      // only the widgets that run in the background (Control Panel > Widgets)
             Push.start();                              // notifications also arrive during a game (small cards, no focus taken)
             CalRemind.start();                         // the profile's calendar reminders, also over a game
+            GameMode.init();                           // the TV's Game Mode stream, from the start (js/core/game-mode.js)
             CopyJobs.init();                           // copies Google Drive <-> USB go on here too (js/core/copy-jobs.js)
             AppUsb.init({ game: true });               // apps saved on a USB drive for when the internet fails (js/core/app-usb.js), slower here
             Music.init({ resume: true, lite: true });  // the music goes on under the game (the game menu can pause it)
@@ -532,6 +533,7 @@ var App = (function () {
             Accounts.start();
             Push.start();                                        // push notifications of a signed-in player account (js/launcher/push.js)
             CalRemind.start();                                   // the profile's calendar reminders (js/launcher/cal-remind.js)
+            GameMode.init();                                     // the TV's Game Mode stream, from the start (js/core/game-mode.js)
             CopyJobs.init();                                     // copies Google Drive <-> USB started earlier go on (js/core/copy-jobs.js)
             AppUsb.init();                                       // installed apps saved on a USB drive: newer versions saved (js/core/app-usb.js)
             AppUsb.refresh(AppLive.withLive(Cloud.apps()));
