@@ -531,7 +531,11 @@
   single audio + video track in one `<video>`), the guide's `a=imageattr` lines (FHD / UHD by `isUdPanelSupported`) on the offer, in a 2 px
   `#gm-stream` video bottom right. Only where `hasKey()` is true (tests: `window.MYPC_GM_FORCE`); tracks disabled while hidden; stops while
   `webapis.avplay` is open (open / close wrapped) and comes back after. Control Panel > Gaming: switch Game Mode (TV-wide `arc_dev_gamemode`,
-  on by default) + rows "This TV" and "Game Mode stream" (off / starting / playing / paused / failed + why). Not proven on a real TV.
+  on by default) + rows "This TV" and "Game Mode stream" (off / starting / playing / paused / failed + why). **imad confirmed it works (2026-11-29).**
+  **Build 200 (owner request 2026-11-29)**: on a game's page Play / Pause belongs to the TV (holding it opens the TV's Game Bar): `startGame`
+  calls `Input.releasePlayKeys()` (unregisters MediaPlayPause / Play / Pause; the wrapped `registerKey` / `registerKeyBatch` skip them, whoever
+  calls); an app whose hello asks `keys: ['media']` or `['buttons']` takes them back (`Input.takePlayKeys()`). The desktop page (fresh) keeps
+  them = music play / pause. Test in `MYPC_ONLY=pads`.
 - **Error reports (API 11)**: `js/core/reports.js` saves to Firestore `errors` (TTL `exp` 30 days, rules + index in `firebase/`): app load /
   start failures and timeouts from `game-host.js` (with why: no SDK answer, no `ready()`, given up), uncaught errors of built-in games, the
   SDK's reports (uncaught, rejections, failed files, handler throws, `MyPC.fail`, `MyPC.report`; sent even before `MyPC.init`), and My PC's

@@ -295,6 +295,7 @@ var App = (function () {
             AppBoot.ready();
             if (!g) return goHome(id);                 // uninstalled or unknown: back to the desktop
             Store.set('last_game', g.id);
+            Input.releasePlayKeys();                   // Play / Pause goes to the TV while a game runs (its Game Bar); an app asking for media keys takes it back
             GameHost.launch(g, goHome);
             Playtime.start(g.id, I18n.pick(g.manifest.title));     // the Playtime widget
             Widgets.background();                      // only the widgets that run in the background (Control Panel > Widgets)

@@ -289,6 +289,7 @@ var GameHost = (function () {
                     remote.keys = { channel: !!(d.keys && d.keys.indexOf && d.keys.indexOf('channel') >= 0), media: !!(d.keys && d.keys.indexOf && d.keys.indexOf('media') >= 0), buttons: !!(d.keys && d.keys.indexOf && d.keys.indexOf('buttons') >= 0) };
                     // MyPC.init({ keys: ['buttons'] }) (API 19): every remote button by name, the app maps them itself
                     if (remote.keys.buttons) Input.registerExtraKeys();
+                    if (remote.keys.media || remote.keys.buttons) Input.takePlayKeys();     // a video / music app keeps the remote's Play / Pause
                     // MyPC.init({ uses: ['photos', 'videos', 'music'] }) (API 26): the built-in apps it opens files in, got ready now (js/launcher/app-open.js)
                     if (typeof AppOpen !== 'undefined') AppOpen.hello(id, d.uses);
                     if (typeof TouchPad !== 'undefined') { TouchPad.app(d.pad); TouchPad.relay(function (m) { send('pad', m); }); }      // MyPC.init({ pad }); presses of the app's own pad go back to it

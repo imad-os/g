@@ -574,6 +574,42 @@ var Input = (function () {
         return out;
     }
 
+    /* Play / Pause left to the TV while a game runs (owner request 2026-11-29, build 200: "Play / Pause does nothing in My PC while a game
+     * is loaded, so holding it opens the TV's Game Bar; on the desktop it plays / pauses the music"). A key the TV gives to an app never
+     * reaches the TV itself, so the game page unregisters these; an app that asks for the media keys (MyPC.init({ keys: ['media'] }) or
+     * ['buttons']) takes them back. registerKey / registerKeyBatch skip released names, whoever calls them (shortcuts, extra keys). */
+    var PLAY_KEYS = ['MediaPlayPause', 'MediaPlay', 'MediaPause'], released = {}, wrapped = false;
+    function wrapTv() {
+        var tvi = window.tizen && tizen.tvinputdevice;
+        if (!tvi || wrapped) return tvi;
+        wrapped = true;
+        try {
+            var one = tvi.registerKey, batch = tvi.registerKeyBatch;
+            tvi.registerKey = function (n) { if (released[n]) return; return one.apply(tvi, arguments); };
+            if (batch) tvi.registerKeyBatch = function (list) {
+                var a = [].slice.call(arguments); a[0] = (list || []).filter(function (n) { return !released[n]; });
+                return batch.apply(tvi, a);
+            };
+            tvi._mypcRegister = one;
+        } catch (e) {}
+        return tvi;
+    }
+    function releasePlayKeys() {
+        var tvi = wrapTv();
+        for (var i = 0; i < PLAY_KEYS.length; i++) {
+            released[PLAY_KEYS[i]] = true;
+            if (tvi) { try { tvi.unregisterKey(PLAY_KEYS[i]); } catch (e) {} }
+        }
+    }
+    function takePlayKeys() {
+        var tvi = wrapTv();
+        for (var i = 0; i < PLAY_KEYS.length; i++) {
+            if (!released[PLAY_KEYS[i]]) continue;
+            delete released[PLAY_KEYS[i]];
+            if (tvi) { try { tvi.registerKey(PLAY_KEYS[i]); } catch (e) {} }
+        }
+    }
+
     function registerTvKeys() {
         try {
             var tvi = window.tizen && tizen.tvinputdevice;
@@ -650,7 +686,7 @@ var Input = (function () {
         setRawHook: function (fn) { rawHook = fn || null; },   // fn(name, down, repeat) -> true when the app takes the button (MyPC.buttons)
         registerExtraKeys: registerExtraKeys, BUTTONS: BUTTONS, buttonLabel: function (n) { return BUTTON_LABELS[n] || ''; },     // fn(keyCode, down, event) -> true when it used the key
         setPadHook: function (fn) { padHook = fn || null; },     // fn(buttonIndex, down, dev) -> true when it takes the button
-        TV_KEYS: TV_KEYS,
+        TV_KEYS: TV_KEYS, releasePlayKeys: releasePlayKeys, takePlayKeys: takePlayKeys, playKeysReleased: function () { return !!released.MediaPlayPause; },
         isDown: isDown,
         isDownDev: isDownDev,
         lastDevice: function () { return lastDev; },
