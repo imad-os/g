@@ -103,7 +103,9 @@
   from `Desktop.tick` -> `Widgets.tick`, no timer of its own) and `rings` (System Monitor draws CPU / RAM / disk rings, conic-gradient + mask, Tizen systeminfo STORAGE once a minute).
   Built-in widget **Quick launch** (`quick`, off by default): 4 buttons (last game + apps, its settings). Tests: `MYPC_ONLY=themes node tests/run-tests.mjs`.
 - **Control Panel** (was Settings; the app id stays `settings`): opens on a grid of categories (`Win.open('settings')`), a page
-  with `Win.open('settings', '<page>')`; Back: row > page list > grid > close. Its strings, roles and themes are in `js/core/i18n-users.js` (`I18n.add`).
+  with `Win.open('settings', '<page>')`; Back: row > page list > grid > close. **Rows that only show information** (kind `info` / `text`, owner
+  request 2026-11-30, build 201) are class `set-passive`: still focusable (the arrows scroll to them) but no card and no 4 px ring; a faint
+  wash + 1 px soft edge + 3 px accent bar (theme vars `--pf` / `--pf-bg` / `--pf-line`); info rows = label left (dim), value right. Test in `MYPC_ONLY=themes`. Its strings, roles and themes are in `js/core/i18n-users.js` (`I18n.add`).
 - **Player accounts** (owner decision): a profile is created with a **unique username** (plain, like `imad12`, not tied to a TV) and a
   **required password**; Profiles > **Sign in** adds an existing account to a TV or phone with its progress. Per profile switch "Ask for the
   password" (Settings > Accounts). `js/core/accounts.js` = Firebase Auth REST (`<username>@players.mypc.app`), cloud copy Firestore
