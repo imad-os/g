@@ -7181,6 +7181,36 @@ async function themeTests(browser, base) {
     check(/رجوع|المزيد/.test(ar.t) && ar.r > 1000, 'Quest in Arabic: hints translated, on the right (right to left) ' + JSON.stringify(ar));
     if (shots) await page.screenshot({ path: path.join(shots, 'quest-4-arabic.png') });
     await page.evaluate(() => { I18n.setLang('en'); });
+    // owner request 2026-11-30: rows that only show information (kind info / text) stay focusable for scrolling but must not look like
+    // buttons: no card, no 4 px ring; a thin soft focus, in every theme, on every Control Panel page
+    for (const th of ['win11', 'neon', 'quest']) {
+        const r = await page.evaluate((th) => {
+            Themes.set(th);
+            Win.open('settings', 'system');
+            const pages = [...new Set(Array.prototype.map.call(document.querySelectorAll('.set-nav-btn'), (b) => b.getAttribute('data-page')))];
+            const out = { pages: 0, info: 0, text: 0, bad: [] };
+            for (const pg of (pages.length ? pages : ['system'])) {
+                Win.open('settings', pg);
+                out.pages++;
+                for (const b of document.querySelectorAll('.set-main .set-row')) {
+                    const passive = b.classList.contains('set-passive'), info = b.classList.contains('set-info-row'), text = b.classList.contains('set-text');
+                    if (info) out.info++; if (text) out.text++;
+                    if ((info || text) !== passive) out.bad.push(pg + ': class ' + b.className);
+                    if (!passive) continue;
+                    b.focus();
+                    const cs = getComputedStyle(b), sh = cs.boxShadow;
+                    if (/ 4px\)?( |,|$)/.test(sh.replace(/inset[^,]*/g, '')) || /\b0px 0px 0px [4-9]px/.test(sh)) out.bad.push(pg + ': ring ' + sh);
+                    b.blur();
+                    const bg = getComputedStyle(b).backgroundImage !== 'none' || !/rgba\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(b).backgroundColor);
+                    if (bg) out.bad.push(pg + ': card ' + getComputedStyle(b).backgroundColor);
+                }
+            }
+            Win.close();
+            return out;
+        }, th);
+        check(r.pages >= 10 && r.info > 5 && r.text > 3 && !r.bad.length, th + ': Control Panel info and text rows look like information (no card, thin focus) ' + JSON.stringify(r).slice(0, 400));
+    }
+    await page.evaluate(() => Themes.set('win11'));
     check(page.errors.length === 0, 'no page errors' + (page.errors.length ? ': ' + page.errors[0] : ''));
     await page.context().close();
 }
