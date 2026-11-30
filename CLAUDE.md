@@ -144,9 +144,9 @@
 - **Notifications** (owner request 2026-11-04): ONE look for every notice, `js/launcher/notify.js` (`Notify.show({ text, title, kind:
   'ok' | 'err' | 'warn' | 'info', image, id, timeout, onClick })`, `hide(id)`, `clear()`; `App.toast(text, opts)` wraps it). Windows style
   cards in `#toast` (bottom right, newest at the bottom, max 3): rise in, slide down on timeout; green = connected, red = disconnected /
-  failed (role alert). Same `id` updates a card in place (`net`, `pad`, `ctrl1` / `ctrl2`). Reuse it for push notifications; never add another popup.
+  failed (role alert). Same `id` updates a card in place (`net`, `pad`, `ctrl1` / `ctrl2`). **Every card is the same size** (owner request 2026-11-30, build 203): 720 x 172, title 1 line, text at most 3 lines (`-webkit-line-clamp`), the rest cut with "..." (full text kept in the DOM for Voice Guide). Reuse it for push notifications; never add another popup.
   Sound: `AudioPrefs.notify()` on each new card (not `silent: true`, once per 400 ms), the profile's choice in Control Panel > Sound (`notif_sound`:
-  crystal (default) / glass / bubble / marimba / off; `sounds/notify-*.wav`, synthesized for My PC, one `<audio>`, no AudioContext).
+  None (`off`, silent, first in the list; owner request 2026-11-30, build 203) / crystal (default) / glass / bubble / marimba; `sounds/notify-*.wav`, synthesized for My PC, one `<audio>`, no AudioContext).
 - **Push notifications** (owner request 2026-11-04, plan doc https://claude.ai/artifact/SQK1PHrBMrFvkzJkHJcwT3): apps list `services`
   in `mypc-app.json` (`[{ id, file, every: 1|5|10|30, title }]`, parsed by `installer/services-lib.js`, max 3); App Store Manager >
   **Services** (`installer/services.js`) runs them ONLY while a Manager tab is open (lease `services/_runner`), each file in a `data:`

@@ -968,6 +968,17 @@ async function main() {
             r.same = document.querySelectorAll('#toast .nt').length === 1 && /nt-err/.test(el.className) && el.textContent === 'two';
             for (let i = 0; i < 5; i++) Notify.show('n' + i);
             r.max = Notify.count();
+            // every card is the same size; a long text is cut to 3 lines with "..." (owner request 2026-11-30)
+            Notify.clear();
+            Notify.show({ id: 's1', text: 'tiny' });
+            Notify.show({ id: 's2', title: 'A long title '.repeat(10), text: 'A very long notification text that goes on and on. '.repeat(20) });
+            const cards = [...document.querySelectorAll('#toast .nt')], tx = cards[1].querySelector('.nt-text');
+            const ttl = cards[1].querySelector('.nt-title'), cs = getComputedStyle(tx);
+            r.sizes = cards.map((c) => Math.round(c.offsetWidth) + 'x' + Math.round(c.offsetHeight));
+            r.clamp = cs.webkitLineClamp; r.cut = tx.scrollHeight > tx.clientHeight && tx.clientHeight <= Math.ceil(parseFloat(cs.lineHeight) * 3) + 1;
+            r.inside = tx.getBoundingClientRect().bottom <= cards[1].getBoundingClientRect().bottom && ttl.scrollWidth > ttl.clientWidth;
+            r.full = tx.textContent.length > 900;
+            Notify.clear();
             Notify.show({ text: 'short', timeout: 50 });
             await new Promise((ok) => setTimeout(ok, 120));
             r.out = !!document.querySelector('#toast .nt.out');
@@ -978,13 +989,15 @@ async function main() {
         check(/nt-ok/.test(nt.cls) && nt.title === 'Title' && nt.right, 'a notification is a green card in the bottom right corner: ' + JSON.stringify(nt));
         check(nt.same, 'the same id updates the card (red now) instead of adding one');
         check(nt.max === 3, 'at most 3 notifications on screen');
+        check(nt.sizes[0] === nt.sizes[1] && nt.sizes[0] === '720x172', 'every notification is the same size, 720 x 172: ' + JSON.stringify(nt.sizes));
+        check(nt.clamp === '3' && nt.cut && nt.inside && nt.full, 'a long text is cut after 3 lines with "..." (title after 1 line), the full text stays for Voice Guide');
         check(nt.out && nt.empty, 'on timeout the card slides down, then everything is removed');
         // notification sound: the profile's choice (Control Panel > Sound), one small <audio>, 'off' and silent: true play nothing
         const snd = await page.evaluate(async () => {
             const played = []; const orig = HTMLMediaElement.prototype.play;
             HTMLMediaElement.prototype.play = function () { played.push(this.src.split('/').pop()); return Promise.resolve(); };
             const wait = () => new Promise((ok) => setTimeout(ok, 450));
-            const r = { def: AudioPrefs.notifySound() };
+            const r = { def: AudioPrefs.notifySound(), first0: AudioPrefs.NOTIFY_SOUNDS[0], label: I18n.t('nts_off') };
             Notify.clear(); await wait(); Notify.show('ding'); r.first = played.slice();
             await wait(); played.length = 0; Notify.show({ text: 'quiet', silent: true }); r.silent = played.length;
             await wait(); AudioPrefs.setNotifySound('bubble'); r.preview = played.slice(); r.saved = Store.get('notif_sound');
@@ -994,7 +1007,7 @@ async function main() {
             return r;
         });
         check(snd.def === 'crystal' && snd.first.join() === 'notify-crystal.wav', 'a notification plays the default sound: ' + JSON.stringify(snd));
-        check(snd.silent === 0 && snd.off === 0, 'silent: true and the Off choice play no sound');
+        check(snd.silent === 0 && snd.off === 0 && snd.first0 === 'off' && /^None/.test(snd.label), 'silent: true and the None choice (first in the list) play no sound');
         check(snd.preview.join() === 'notify-bubble.wav' && snd.saved === 'bubble', 'choosing a sound plays it and saves it for the profile');
         const fav = await page.evaluate(() => [...document.querySelectorAll('link[rel~="icon"]')].map((l) => l.getAttribute('href')));
         // headless Chromium never requests favicons itself: fetch the declared files

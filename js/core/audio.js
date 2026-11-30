@@ -33,8 +33,8 @@ var AudioPrefs = (function () {
     }
 
     // Notification sound (per profile, Control Panel > Sound): one small <audio>, loaded only for the chosen sound
-    // (sounds/notify-*.wav, ~30 KB, made for My PC). 'off' = silent. Same no-AudioContext rule as the chime.
-    var NOTIFY_SOUNDS = ['crystal', 'glass', 'bubble', 'marimba', 'off'], NOTIFY_VOL = 0.45;
+    // (sounds/notify-*.wav, ~30 KB, made for My PC). 'off' = None (silent, first in the list). Same no-AudioContext rule as the chime.
+    var NOTIFY_SOUNDS = ['off', 'crystal', 'glass', 'bubble', 'marimba'], NOTIFY_VOL = 0.45;
     var notifyName = Store.get('notif_sound', 'crystal'), notifyEl = null, notifyFor = '', notifyAt = 0;
     if (NOTIFY_SOUNDS.indexOf(notifyName) < 0) notifyName = 'crystal';
     function notify(name) {
