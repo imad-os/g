@@ -27,7 +27,7 @@ var Music = (function () {
     var q = [], order = [], at = 0, shuffle = false, repeat = 'off', from = null;
     var playing = false, loading = false, want = false, lastPos = 0, lastDur = 0, error = '', fails = 0;
     var engine = null, gen = 0, blobUrl = '', saveTimer = 0, inited = false, hiddenPause = false, leaving = false, lite = false, stream = null, grow = null, loadedF = 0, loadedAt = 0;
-    var listeners = [];
+    var listeners = [], quiet = false;      // quiet: a game controls the music (js/core/music-api.js): no card of ours over it
 
     function t(k) { return typeof I18n !== 'undefined' ? I18n.t(k) : k; }
     function emit(what) { for (var i = 0; i < listeners.length; i++) { try { listeners[i](what || ''); } catch (e) {} } }
@@ -601,7 +601,7 @@ var Music = (function () {
         loading = false; playing = false;
         error = reason(e, current());
         emit('error');
-        if (typeof App !== 'undefined' && App.toast) App.toast(error + (current() ? ' ' + current().n : ''), { id: 'music', kind: 'err', timeout: 4000 });
+        if (!quiet && typeof App !== 'undefined' && App.toast) App.toast(error + (current() ? ' ' + current().n : ''), { id: 'music', kind: 'err', timeout: 4000 });
         var cur0 = current();
         if (isLive(cur0)) {
             // a station is not skipped (the listener chose it): marked as not working on this device, stopped
@@ -778,7 +778,7 @@ var Music = (function () {
     return {
         init: init, peek: peek, state: state, playList: playList, enqueue: enqueue, remove: remove, clear: clear,
         play: play, pause: pause, toggle: toggle, next: next, prev: prev, pick: pick, seek: seek, seekBy: seekBy, stop: stop,
-        setShuffle: setShuffle, setRepeat: setRepeat, cycleRepeat: cycleRepeat, clock: clock, prefs: prefs, setPref: setPref, canBackground: bgOk,
+        setShuffle: setShuffle, setRepeat: setRepeat, cycleRepeat: cycleRepeat, clock: clock, prefs: prefs, setPref: setPref, canBackground: bgOk, setQuiet: function (on) { quiet = !!on; },
         has: function () { return q.length > 0; },
         queue: function () { return { list: q, order: order, at: at }; },
         engineName: function () { return engine ? engine.name : ''; },

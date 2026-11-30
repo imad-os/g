@@ -7,6 +7,8 @@
  *                      apps never see a token. Allowed once per app and per profile (profile key drive_apps).
  *   'usb'  MyPC.usb    the USB drives of the TV (js/core/usb-fs.js): drives, list, new folder, read, delete (API 25). Allowed once per app (arc_dev_perm).
  *   'open' MyPC.open   a picture / video / song of Drive or USB opens in MyPhotos / MyVideos / MyMusic (js/launcher/app-open.js, API 25)
+ *   'music' MyPC.music MyMusic's playlists, favourite stations and its player, JSON only, no screen (js/core/music-api.js, API 27).
+ *                      No question asked: it is the profile's own music, played by the player that already plays under games.
  *   'copy' MyPC.copy   copies between Google Drive and the USB drives, done by My PC (js/core/copy-jobs.js); needs both permissions.
  *                      The app gets { ev: 'job', job } messages (rid 0) once it called watch.
  * The AI services of this TV and the microphone are used only after the user allowed it, once per app (arc_dev_perm,
@@ -385,11 +387,30 @@ var Bridges = (function () {
             AppOpen.request(ctx, d.args && typeof d.args === 'object' ? d.args : {}, reply);
         }
 
+        /* ----- MyPC.music (API 27): MyMusic's playlists and radio favourites, and its player, for a game's own controls ----- *
+         * app -> { rid, op, args }; shell -> { rid, result | error }; after op 'watch' { rid: 0, ev: 'state', state, why } at each change.
+         * The player is the one that already plays under games (Music.init({ lite }) on the game page): no MyMusic screen opens. */
+        var musicOff = null, musicQuiet = false;
+        function musicRun(d) {
+            function reply(e, r) { send('music', e ? { rid: d.rid, error: e } : { rid: d.rid, result: r === undefined ? null : r }); }
+            if (typeof MusicApi === 'undefined') return reply({ code: 'unsupported', message: 'This My PC has no music for apps. Update My PC.' });
+            if (d.op === 'watch' || d.op === 'unwatch') {
+                if (d.op === 'watch' && !musicOff) musicOff = MusicApi.watch(function (st, why) { if (!ctx.dead) send('music', { rid: 0, ev: 'state', state: st, why: why }); });
+                if (d.op === 'unwatch' && musicOff) { musicOff(); musicOff = null; }
+                return reply(null, MusicApi.state());
+            }
+            if (!alive()) return reply({ code: 'not-running', message: 'The app is not running.' });
+            // the app plays the music now: My PC's own "cannot be played" card stays away (the app reads state.error)
+            if (!musicQuiet && !/^(state|playlists|tracks|stations|queue)$/.test(d.op)) { musicQuiet = true; MusicApi.quiet(true); }
+            MusicApi.run(String(d.op || ''), d.args, function (e, r) { if (!ctx.dead) reply(e, r); });
+        }
+
         return {
             handle: function (type, d) {
-                if (type !== 'net' && type !== 'ai' && type !== 'mic' && type !== 'drive' && type !== 'usb' && type !== 'copy' && type !== 'stt' && type !== 'open') return false;
+                if (type !== 'net' && type !== 'ai' && type !== 'mic' && type !== 'drive' && type !== 'usb' && type !== 'copy' && type !== 'stt' && type !== 'open' && type !== 'music') return false;
                 if (!d || typeof d !== 'object' || typeof d.rid !== 'number') return true;
                 if (type === 'open') return openRun(d), true;
+                if (type === 'music') return musicRun(d), true;
                 if (type === 'net') net(d); else if (type === 'ai') aiRun(d); else if (type === 'drive') driveRun(d); else if (type === 'usb') usbRun(d); else if (type === 'copy') copyRun(d); else if (type === 'stt') sttRun(d); else micRun(d);
                 return true;
             },
@@ -413,6 +434,8 @@ var Bridges = (function () {
                 if (mic) { Mic.cancel(); micEnd(); }
                 if (stt && stt.h) stt.h.cancel(); stt = null;
                 if (sttOff) sttOff(); if (ctrlOff) ctrlOff();
+                if (musicOff) { musicOff(); musicOff = null; }
+                if (musicQuiet) { musicQuiet = false; MusicApi.quiet(false); }
                 queue = queue.filter(function (q) { return q.ctx !== ctx; });
             }
         };
