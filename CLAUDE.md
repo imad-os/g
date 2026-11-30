@@ -516,7 +516,7 @@
   ready in idle time (window layer, `Music.init({ lite })`); none declared = all three. `MyPC.usb.remove(path)` = `UsbFs.removeAny` (file, or
   folder with everything; never a drive root); the app asks the user first. GUIDE.md section 24 + section 20. Tests: `MYPC_ONLY=open`
   (section 56). Not proven on a real TV yet.
-- **MyMusic for games: `MyPC.music` (API 27, owner request 2026-11-30, build 201: "a driving game plays music and radio stations;
+- **MyMusic for games: `MyPC.music` (API 27, owner request 2026-11-30, build 202: "a driving game plays music and radio stations;
   list the saved playlists and favourite stations, play them, never load any UI, JSON only, the game has its own controls")**:
   `js/core/music-api.js` (`MusicApi.run(op, args, cb)` / `state()` / `watch(fn)` / `quiet(on)`) turns the profile's `music_lists` and
   `radio_favs` / `radio_recent` / `radio_custom` into plain JSON (never a path, Drive id or stream address) and the app's commands into
