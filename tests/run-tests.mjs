@@ -9527,7 +9527,7 @@ MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</scr
         window.webapis.avplay = {
             open: (u) => { av.log.push('open ' + u); av.url = u; av.state = 'IDLE'; av.cur = 0; },
             setListener: (l) => { av.l = l; }, setDisplayRect() {},
-            prepareAsync: (ok, err) => setTimeout(() => { if (/broken/.test(av.url)) return err('PLAYER_ERROR_INVALID_URI'); av.state = 'READY'; ok(); }, 10),
+            prepareAsync: (ok, err) => setTimeout(() => { if (/broken/.test(av.url)) return err('PLAYER_ERROR_INVALID_URI'); av.state = 'READY'; ok(); }, av.slow || 10),
             play: () => { av.state = 'PLAYING'; av.t = Date.now(); av.log.push('play'); },
             pause: () => { if (av.state === 'PLAYING') av.cur += Date.now() - av.t; av.state = 'PAUSED'; av.log.push('pause'); },
             stop: () => { av.state = 'IDLE'; }, close: () => { av.state = 'NONE'; av.log.push('close'); },
@@ -9535,6 +9535,9 @@ MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</scr
             getCurrentTime: () => av.state === 'PLAYING' ? av.cur + Date.now() - av.t : av.cur,
             getDuration: () => 200000, getState: () => av.state
         };
+        // the web player: what plays (a fake that "plays" any address), so two sounds at once can be seen
+        HTMLMediaElement.prototype.play = function () { this.__on = true; window.__html = this; return Promise.resolve(); };
+        HTMLMediaElement.prototype.pause = function () { this.__on = false; };
         const songs = (dir) => [1, 2, 3].map((i) => ({ s: 'tst', p: dir + '/song' + i + '.mp3', n: 'Song ' + i + '.mp3', t: 'Road song ' + i, a: 'The Drivers' }));
         const t = setInterval(() => {
             if (!window.MusicSrc) return;
@@ -9542,7 +9545,7 @@ MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</scr
             MusicSrc.add('tst', {
                 list: (dir, cb) => setTimeout(() => cb(null, { dirs: [], tracks: songs(dir.p) }), 20),
                 read: (e, at, len, cb) => cb({ code: 'unsupported' }),
-                url: (e, cb) => setTimeout(() => cb(null, { url: 'https://songs.test/' + encodeURIComponent(e.p) }), 5),
+                url: (e, cb) => setTimeout(() => cb(null, /web/.test(e.p) ? { url: 'https://songs.test/' + encodeURIComponent(e.p), webOnly: true } : { url: 'https://songs.test/' + encodeURIComponent(e.p) }), 5),
                 rename: (e, n, cb) => cb({ code: 'unsupported' })
             });
         }, 5);
@@ -9635,6 +9638,39 @@ MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</scr
     const e1 = await app.evaluate(() => MyPC.music.state());
     const cards = await page.evaluate(() => [...document.querySelectorAll('#toast .nt')].map((x) => x.textContent).join(' | '));
     check(!e1.playing && e1.error && !/Broken FM/.test(cards), 'a station that cannot play: state.error says why, no My PC card over the game ' + JSON.stringify([e1.error, cards]));
+
+    // owner report 2026-11-30: "pause and then play plays two songs at the same time". Play after pause goes on (same song,
+    // same place, no new open); playList / playStation of what is already in the player goes on too; and a song still opening
+    // on the TV's player never starts next to a newer one on the web player
+    await page.evaluate(() => { Store.set('music_lists', Store.get('music_lists').concat([{ id: 'Lweb', n: 'Web', at: 0, tracks: [{ s: 'tst', p: '/web/w1.mp3', n: 'w1.mp3', t: 'Web one' }] }])); });
+    const one = async () => page.evaluate(() => ({ av: window.__av.state, html: !!(window.__html && window.__html.__on && window.__html.getAttribute('src')) }));
+    const r5 = await app.evaluate(async () => {
+        const w = (ms) => new Promise((r) => setTimeout(r, ms));
+        await MyPC.music.playList('Lroad', { index: 0 }); await w(120);
+        const n0 = (await MyPC.music.queue()).at;
+        await MyPC.music.pause(); await w(50);
+        const a = await MyPC.music.play(); await w(80);
+        await MyPC.music.pause(); await w(50);
+        const b = await MyPC.music.playList('Lroad'); await w(80);
+        return { a, b, n0 };
+    });
+    const opens1 = await page.evaluate(() => window.__av.log.filter((x) => /^open/.test(x)).length);
+    const s5 = await one();
+    const r6 = await app.evaluate(async () => { const w = (ms) => new Promise((r) => setTimeout(r, ms)); await MyPC.music.toggle(); await w(50); await MyPC.music.toggle(); await w(80); return MyPC.music.state(); });
+    const opens2 = await page.evaluate(() => window.__av.log.filter((x) => /^open/.test(x)).length);
+    check(r5.a.playing && r5.a.title === 'Highway' && r5.b.playing && r5.b.title === 'Highway' && r6.playing && r6.title === 'Highway' && opens2 === opens1 && s5.av === 'PLAYING' && !s5.html,
+        'pause then play (or playList of the same list, or toggle twice) goes on with the same song: nothing opened again, one sound ' + JSON.stringify({ a: r5.a.title, b: r5.b.title, opens1, opens2, s5 }));
+    await page.evaluate(() => { window.__av.slow = 300; });
+    await app.evaluate(async () => { MyPC.music.playStation('st-2'); await new Promise((r) => setTimeout(r, 30)); await MyPC.music.playList('Lweb'); });
+    await page.waitForTimeout(600);
+    const s7 = await one();
+    const st7 = await app.evaluate(() => MyPC.music.state());
+    await page.evaluate(() => { window.__av.slow = 0; });
+    check(s7.av !== 'PLAYING' && s7.html && st7.title === 'Web one', 'a station still opening on the TV\'s player is dropped when a song starts on the web player: only one plays ' + JSON.stringify({ s7, t: st7.title }));
+    await app.evaluate(() => MyPC.music.playStation('st-1'));
+    await page.waitForTimeout(150);
+    const s8 = await one();
+    check(s8.av === 'PLAYING' && !s8.html, 'and back: the station on the TV\'s player stops the web player ' + JSON.stringify(s8));
 
     // the game's menu still plays / pauses the same music; quitting leaves the music to My PC (a quiet card shows again)
     const st2 = await page.evaluate(() => { Music.pick(0); return new Promise((r) => setTimeout(() => r(Music.state().playing), 200)); });

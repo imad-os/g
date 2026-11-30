@@ -1717,8 +1717,8 @@ if (MyPC.apiLevel >= 27 && MyPC.info().bridges.music) {
 | `tracks(listId)` | `[track]` | the songs of a playlist, in its order (a folder playlist is read now, kept 5 min) |
 | `stations(which)` | `[station]` | `'favs'` (default) = the favourite stations, `'recent'` = recently played, `'mine'` = added by hand |
 | `queue()` | `{ at, list: [track] }` | what plays now, in play order (`at` = the one playing, -1 = none) |
-| `playList(id, { index, shuffle })` | `state` | plays a playlist: from its song `index` (of `tracks()`), or shuffled |
-| `playStation(id, { which })` | `state` | plays a station; its list (`which`, default `'favs'`) becomes the queue, so `next()` / `prev()` = the next / previous station |
+| `playList(id, { index, shuffle, restart })` | `state` | plays a playlist: from its song `index` (of `tracks()`), or shuffled. The playlist already in the player just goes on where it is (paused = it plays on); `restart: true` starts it again |
+| `playStation(id, { which, restart })` | `state` | plays a station; its list (`which`, default `'favs'`) becomes the queue, so `next()` / `prev()` = the next / previous station. The station already in the player goes on (no second start) |
 | `play()` / `pause()` / `toggle()` / `stop()` | `state` | play on where it was / pause / play-pause / stop |
 | `next()` / `prev()` | `state` | next song (station) / back to the start of the song, or the one before if it just started |
 | `seek(s)` / `seekBy(ds)` | `state` | jump to `s` seconds / move by `ds` seconds (nothing on a live station) |
@@ -1736,6 +1736,8 @@ state   = { has /* something in the queue */, playing, loading, live, title, art
             station /* the station when live, else null */, logo }
 ```
 
+- **Only one sound at a time, always.** My PC has one player: a new song or station stops the one before (even one still
+  opening), and `play()` after `pause()` goes on with the same song at the same place. Use `play()` / `toggle()` for your Play button.
 - **Time:** there is no event every second. While `state.playing && !state.loading && !state.live`, the position now is
   `state.pos + (Date.now() - state.ts) / 1000`: move your progress bar with that in your own frame loop.
 - **Errors:** a call rejects with `e.code`: `unsupported` (standalone, or My PC older than API 27: hide your radio), `not-found`
