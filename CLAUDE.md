@@ -514,6 +514,17 @@
   ready in idle time (window layer, `Music.init({ lite })`); none declared = all three. `MyPC.usb.remove(path)` = `UsbFs.removeAny` (file, or
   folder with everything; never a drive root); the app asks the user first. GUIDE.md section 24 + section 20. Tests: `MYPC_ONLY=open`
   (section 56). Not proven on a real TV yet.
+- **MyMusic for games: `MyPC.music` (API 27, owner request 2026-11-30, build 201: "a driving game plays music and radio stations;
+  list the saved playlists and favourite stations, play them, never load any UI, JSON only, the game has its own controls")**:
+  `js/core/music-api.js` (`MusicApi.run(op, args, cb)` / `state()` / `watch(fn)` / `quiet(on)`) turns the profile's `music_lists` and
+  `radio_favs` / `radio_recent` / `radio_custom` into plain JSON (never a path, Drive id or stream address) and the app's commands into
+  `Music` calls; bridge `music` in `bridges.js` (no permission: the profile's own music), `init.bridges.music`. The player is the one
+  that already plays under games (`Music.init({ lite })` on the game page, AVPlay first): **no MyMusic window ever opens**. Folder
+  playlists are walked on demand (kept 5 min); a station's list (favs / recent / mine) is the queue (next = next station); playing a
+  list adds it to `music_recent`, a station to `Radio.played`. While an app controls the music `Music.setQuiet(true)` keeps My PC's
+  "cannot be played" card away (the app reads `state.error`). Changes pushed at most every 150 ms (no time ticks: `pos` + `ts`).
+  SDK `MyPC.music` (playlists / tracks / stations / queue / playList / playStation / play / pause / toggle / next / prev / stop / seek /
+  seekBy / setShuffle / setRepeat / state / onChange). GUIDE.md section 25. Tests: `MYPC_ONLY=musicapi` (section 58).
 - **TV Game Mode (owner request 2026-11-28, package 3.2.0, build 193)**: Samsung's public config.xml key
   `<tizen:metadata key="http://samsung.com/tv/metadata/use.game.mode" value="true"/>` (Smart TV > Cloud Gaming > "Implementing a web app";
   no privilege, 2022+ TVs / Web Engine M85+; Seller Office refuses it for apps that also target older TVs) lets the TV use Game Mode for

@@ -1,5 +1,5 @@
 {
-  "build": 200,
+  "build": 201,
   "version": "3.0.0",
   "shell": 1,
   "css": [
@@ -49,6 +49,7 @@
     "js/core/app-live.js",
     "js/core/music.js",
     "js/core/radio.js",
+    "js/core/music-api.js",
     "js/core/weather.js",
     "js/core/events.js",
     "js/core/playtime.js",

@@ -23,6 +23,7 @@
  *   Every controller button, trigger and stick: MyPC.gamepad (API 9). Game controllers come first: use all of them.
  * Web requests without CORS limits, AI services and the microphone: MyPC.net, MyPC.ai, MyPC.mic (API 10).
  * Speech to text (the player speaks, the app gets the words): MyPC.stt (API 24).
+ * MyMusic for games: the profile's playlists and favourite radio stations, played under the app, JSON only: MyPC.music (API 27).
  * Errors (uncaught, failed files, MyPC.fail, MyPC.report(error, data)) are saved by My PC for the App Store Manager (API 11).
  * Push notifications: MyPC.notify.request() / status(), MyPC.launch (the notification that opened the app) (API 12).
  * Google Drive of the profile (one sign-in in My PC, no token in the app): MyPC.drive (API 14).
@@ -40,7 +41,7 @@
 var MyPC = (function () {
     'use strict';
 
-    var VERSION = 1, API = 26, HELLO_WAIT = 1200;
+    var VERSION = 1, API = 27, HELLO_WAIT = 1200;
     var handlers = {}, info = null, data = {}, started = false, destroyed = false, isReady = false;
     var hosted = false, hostWin = null, hostOrigin = '*', helloTimer = 0;
     var down = {};                       // action -> number of keys / buttons holding it
@@ -345,6 +346,7 @@ var MyPC = (function () {
             case 'usb': usb._message(d); break;
             case 'copy': copy._message(d); break;
             case 'open': openApp._message(d); break;
+            case 'music': music._message(d); break;
             case 'video': video._message(d); break;
             case 'kb': kb._message(d); break;
             case 'bug': bug._message(d); break;
@@ -2354,6 +2356,61 @@ var MyPC = (function () {
         open._message = ch._message;
         return open;
     })();
+    /* MyPC.music (API 27): MyMusic's playlists and favourite radio stations, and its player, for an app or a game that draws its
+     * OWN controls (a car radio in a driving game). No MyMusic screen ever opens: My PC plays the music the same way it plays
+     * music under any game (the TV's own player, nothing drawn), the app only gets JSON. The music goes on after the app closes
+     * (call pause() in onDestroy if it should not). Standalone (no My PC): every call fails with code 'unsupported'.
+     *   playlists() -> [{ id, name, kind: 'songs' | 'folder', count, at }]       tracks(listId) -> [track]
+     *   stations('favs' | 'recent' | 'mine') -> [station]                         queue() -> { at, list: [track] }
+     *   playList(id, { index, shuffle }) / playStation(id, { which }) / play() / pause() / toggle() / next() / prev() / stop()
+     *   seek(seconds) / seekBy(seconds) / setShuffle(on) / setRepeat('off' | 'all' | 'one')     each -> state
+     *   state() -> state            onChange(fn(state, why)) -> off()
+     * track { title, artist, album, dur, source, live }, station { id, name, genres, languages, country, logo, bitrate, codec, hls, own, works },
+     * state { has, playing, loading, live, title, artist, album, pos, dur, ts, index, count, shuffle, repeat, error, from: { kind, name, id }, station, logo }.
+     * Position now = state.pos + (Date.now() - state.ts) / 1000 while state.playing && !state.loading && !state.live. Full reference: GUIDE.md section 25. */
+    var music = (function () {
+        var ch = channel('music'), fns = [], watching = null;
+        function call(op, args) {
+            var p = bridgeReady().then(function () {
+                if (!viaShell()) throw bridgeError({ code: 'unsupported', message: 'MyMusic needs My PC (open the app inside My PC).' });
+                if (!info.bridges || !info.bridges.music) throw bridgeError({ code: 'unsupported', message: 'This My PC is too old for MyPC.music. Update My PC (Control Panel > Update).' });
+                return ch.call(op, { args: args || {} });
+            });
+            p.abort = function () {};
+            return p;
+        }
+        function idOf(x) { return x && typeof x === 'object' ? x.id : x; }
+        return {
+            state: function () { return call('state'); },
+            playlists: function () { return call('playlists'); },
+            tracks: function (list) { return call('tracks', { list: idOf(list) }); },
+            stations: function (which) { return call('stations', { which: which || 'favs' }); },
+            queue: function () { return call('queue'); },
+            playList: function (list, opts) { opts = opts || {}; return call('play', { list: idOf(list), index: opts.index, shuffle: opts.shuffle }); },
+            playStation: function (st, opts) { opts = opts || {}; return call('play', { station: idOf(st), which: opts.which || 'favs' }); },
+            play: function () { return call('play'); },
+            pause: function () { return call('pause'); },
+            toggle: function () { return call('toggle'); },
+            next: function () { return call('next'); },
+            prev: function () { return call('prev'); },
+            stop: function () { return call('stop'); },
+            seek: function (s) { return call('seek', { pos: +s }); },
+            seekBy: function (s) { return call('seekBy', { by: +s }); },
+            setShuffle: function (on) { return call('shuffle', { on: on !== false }); },
+            setRepeat: function (mode) { return call('repeat', { mode: mode }); },
+            // fn(state, why) after each change of the player (play, pause, next song, loading, error...); not every second
+            onChange: function (fn) {
+                if (typeof fn !== 'function') return function () {};
+                fns.push(fn);
+                if (!watching) { watching = call('watch'); watching.catch(function () { watching = null; }); }
+                return function () { var i = fns.indexOf(fn); if (i >= 0) fns.splice(i, 1); if (!fns.length && watching) { watching = null; call('unwatch').catch(function () {}); } };
+            },
+            _message: function (d) {
+                if (d && d.ev === 'state' && !d.rid) { var l = fns.slice(); for (var i = 0; i < l.length; i++) { try { l[i](d.state, d.why || ''); } catch (e) { try { console.error('[MyPC music] ' + e); } catch (x) {} } } return true; }
+                return ch._message(d);
+            }
+        };
+    })();
     var copy = (function () {
         var ch = channel('copy'), fns = [], watching = null;
         function idOf(f) { return typeof f === 'string' ? f : f && (f.id || f.path); }
@@ -2486,7 +2543,7 @@ var MyPC = (function () {
 
     var pub = {
         version: VERSION,
-        apiLevel: API,                   // 3 added MyPC.multiplayer, 4 MyPC.pad and the pad option of init(), 7 MyPC.bluetooth, 8 MyPC.sensors, 9 MyPC.gamepad, 10 MyPC.net / ai / mic, 11 error reports (MyPC.report), 12 MyPC.notify + MyPC.launch, 13 MyPC.text, 14 MyPC.drive, 15 no input while paused, 16 MyPC.usb + MyPC.copy, 17 MyPC.video + MyPC.back + init keys + MyPC.text.keyboard, 18 every button to the app: onInput returning false for 'cancel' = nothing to close (My PC's menu), 19 MyPC.buttons (init keys 'buttons': the remote's buttons by name), 22 MyPC.bug (a bug report with a log and a screenshot), 23 the USB copy for when the internet fails (MyPC.offline, fetch() from the drive), 24 MyPC.stt (speech to text), 25 MyPC.open (a picture / video / song in MyPhotos / MyVideos / MyMusic) + MyPC.usb.remove, 26 MyPC.open over the app (no reload, init uses, the from zoom) (the protocol version above stays 1: older apps and shells keep working)
+        apiLevel: API,                   // 3 added MyPC.multiplayer, 4 MyPC.pad and the pad option of init(), 7 MyPC.bluetooth, 8 MyPC.sensors, 9 MyPC.gamepad, 10 MyPC.net / ai / mic, 11 error reports (MyPC.report), 12 MyPC.notify + MyPC.launch, 13 MyPC.text, 14 MyPC.drive, 15 no input while paused, 16 MyPC.usb + MyPC.copy, 17 MyPC.video + MyPC.back + init keys + MyPC.text.keyboard, 18 every button to the app: onInput returning false for 'cancel' = nothing to close (My PC's menu), 19 MyPC.buttons (init keys 'buttons': the remote's buttons by name), 22 MyPC.bug (a bug report with a log and a screenshot), 23 the USB copy for when the internet fails (MyPC.offline, fetch() from the drive), 24 MyPC.stt (speech to text), 25 MyPC.open (a picture / video / song in MyPhotos / MyVideos / MyMusic) + MyPC.usb.remove, 26 MyPC.open over the app (no reload, init uses, the from zoom), 27 MyPC.music (MyMusic's playlists and radio favourites, played under the app, JSON only) (the protocol version above stays 1: older apps and shells keep working)
         multiplayer: multiplayer,
         pad: pad,
         bluetooth: bluetooth,
@@ -2503,6 +2560,7 @@ var MyPC = (function () {
         usb: usb,
         copy: copy,
         open: openApp,
+        music: music,
         video: video,
         // true in the copy My PC saved on a USB drive, opened because the internet does not work (API 23): hide what needs it
         offline: usbCopy,

@@ -163,7 +163,7 @@ still slow down a hidden page by itself. Standalone, outside My PC, the SDK does
 itself. Your app only sees `info.profile` and keeps progress with `MyPC.save` / `MyPC.load`, which are already per
 profile and backed up. **Never** build your own login, accounts, cloud saves, name entry for scores, Firebase or backend.
 
-Check `MyPC.apiLevel` before using a newer API (3 multiplayer, 4 pad, 7 bluetooth, 8 sensors, 9 gamepad, 10 net / ai / mic, 11 error reports, 12 notify / launch, 13 text, 14 drive, 15 no input while paused, 16 usb / copy, 17 video / back / keys / keyboard, 18 every button to the app: Back as `cancel`, `onInput` returns `false` = nothing to close, 19 `MyPC.buttons`, 22 `MyPC.bug`, 23 the USB copy (`MyPC.offline`), 24 `MyPC.stt` speech to text, 25 `MyPC.open` + `MyPC.usb.remove`, 26 `MyPC.open` over the app + `MyPC.init({ uses })`) and hide the feature
+Check `MyPC.apiLevel` before using a newer API (3 multiplayer, 4 pad, 7 bluetooth, 8 sensors, 9 gamepad, 10 net / ai / mic, 11 error reports, 12 notify / launch, 13 text, 14 drive, 15 no input while paused, 16 usb / copy, 17 video / back / keys / keyboard, 18 every button to the app: Back as `cancel`, `onInput` returns `false` = nothing to close, 19 `MyPC.buttons`, 22 `MyPC.bug`, 23 the USB copy (`MyPC.offline`), 24 `MyPC.stt` speech to text, 25 `MyPC.open` + `MyPC.usb.remove`, 26 `MyPC.open` over the app + `MyPC.init({ uses })`, 27 `MyPC.music`: MyMusic's playlists and radio stations played under your app) and hide the feature
 when it is missing.
 
 ### App config: `MyPC.app_config`
@@ -1689,3 +1689,71 @@ mime, size }`; `from` = `{ x, y, w, h, vw, vh }`, vw / vh = the app's `innerWidt
 `open { rid, result | error }`; `init` carries `bridges.open: 1`.
 My PC side: `js/launcher/app-open.js`, `js/launcher/apps/photos.js`, `js/launcher/apps/videos.js`, `js/launcher/apps/music.js`,
 `js/launcher/bridges.js`.
+
+## 25. Music and radio from MyMusic: `MyPC.music` (API level 27)
+
+A game or an app can play the user's own music while it runs: the **playlists** and the **favourite radio stations** saved in
+My PC's MyMusic app, with **its own controls** (a car radio in a driving game, a music corner in a menu). Everything comes back
+as plain JSON. **No MyMusic screen ever opens**, nothing covers your app, your app keeps the focus and every key.
+
+My PC plays the music itself, the same way it already plays music under any game: on the TV with the TV's own player (Samsung
+AVPlay: hardware decoding, almost no CPU, nothing drawn), elsewhere with one `<audio>` of My PC's page. Your app never gets a
+file, a path, a Drive id or a stream address, and needs no permission (it is the profile's own music). Do **not** play the songs
+yourself, and do not build a second player or a radio list of your own.
+
+```js
+if (MyPC.apiLevel >= 27 && MyPC.info().bridges.music) {
+  const lists = await MyPC.music.playlists();        // [{ id, name, kind: 'songs' | 'folder', count, at }]
+  const favs  = await MyPC.music.stations('favs');   // [{ id, name, genres, languages, country, logo, bitrate, codec, hls, own, works }]
+  let st = await MyPC.music.playList(lists[0].id, { shuffle: true });   // -> state
+  st = await MyPC.music.playStation(favs[0].id);                         // -> state (live)
+  const off = MyPC.music.onChange((state, why) => drawMyRadio(state));   // after each change (not every second)
+}
+```
+
+| Call | Returns | What it does |
+|---|---|---|
+| `playlists()` | `[{ id, name, kind, count, at }]` | the profile's playlists. `kind: 'folder'` = a playlist that is a whole folder (USB / Google Drive): `count` is `null` until it is read (by `tracks` or `playList`) |
+| `tracks(listId)` | `[track]` | the songs of a playlist, in its order (a folder playlist is read now, kept 5 min) |
+| `stations(which)` | `[station]` | `'favs'` (default) = the favourite stations, `'recent'` = recently played, `'mine'` = added by hand |
+| `queue()` | `{ at, list: [track] }` | what plays now, in play order (`at` = the one playing, -1 = none) |
+| `playList(id, { index, shuffle })` | `state` | plays a playlist: from its song `index` (of `tracks()`), or shuffled |
+| `playStation(id, { which })` | `state` | plays a station; its list (`which`, default `'favs'`) becomes the queue, so `next()` / `prev()` = the next / previous station |
+| `play()` / `pause()` / `toggle()` / `stop()` | `state` | play on where it was / pause / play-pause / stop |
+| `next()` / `prev()` | `state` | next song (station) / back to the start of the song, or the one before if it just started |
+| `seek(s)` / `seekBy(ds)` | `state` | jump to `s` seconds / move by `ds` seconds (nothing on a live station) |
+| `setShuffle(on)` / `setRepeat('off' \| 'all' \| 'one')` | `state` | shuffle / repeat, saved with the queue like in MyMusic |
+| `state()` | `state` | the player now |
+| `onChange(fn(state, why))` | `off()` | `fn` after each change (`why`: 'track', 'play', 'pause', 'error', 'mode', 'end'...; at most every 150 ms) |
+
+```js
+track   = { title, artist, album, dur /* s, 0 = not known yet */, source /* 'usb' | 'gd' | 'loc' | 'lan' | 'radio' */, live }
+station = { id, name, genres, languages, country, logo /* https or '' */, bitrate, codec, hls, own, works /* 'ok' | 'bad' | 'no' | '' */ }
+state   = { has /* something in the queue */, playing, loading, live, title, artist, album,
+            pos, dur /* s; 0 on a live station */, ts /* Date.now() when pos was read */, index, count, shuffle, repeat,
+            error /* '' or why it does not play, in the user's language */,
+            from: { kind: 'playlist' | 'radio' | 'folder' | 'queue', name, id /* playlist id, or the station id */ },
+            station /* the station when live, else null */, logo }
+```
+
+- **Time:** there is no event every second. While `state.playing && !state.loading && !state.live`, the position now is
+  `state.pos + (Date.now() - state.ts) / 1000`: move your progress bar with that in your own frame loop.
+- **Errors:** a call rejects with `e.code`: `unsupported` (standalone, or My PC older than API 27: hide your radio), `not-found`
+  (no playlist / station with that id: read the lists again), `empty` (nothing to play), `signed-out` (a Google Drive folder
+  playlist and Google asks to sign in again: tell the player to open Control Panel > Google Drive), `gone` (its USB drive is
+  unplugged), `network`, `bad-request`, `not-running`. A song or station that fails while playing does not reject: `state.error`
+  says why (My PC shows no card of its own over your app while it controls the music), the next song plays (a station stops).
+- **Volume:** the music plays at the TV's volume. Your own sounds follow `info.volume` as usual; lower your engine sound while
+  the radio is on if you want, not the music.
+- **The same player as My PC:** the remote's media keys, My PC's menu (Play music / Pause music) and the Music Player widget act
+  on the same music, and `onChange` tells you. The music goes on after your app closes, like any music under a game
+  (MyMusic's "Keep playing" setting). If it should stop with your game, call `MyPC.music.pause()` in `onDestroy`.
+- **While paused** under My PC's menu your app gets no input, but the music keeps playing (the menu can pause it).
+- Lists can be empty: say so and tell the player to make playlists / star stations in **MyMusic** (on the desktop).
+- Read the lists again after `onResume` (the player may have changed them in between).
+
+Protocol (for reference): app -> My PC `music { rid, op, args }` with `op` = `state` | `playlists` | `tracks { list }` |
+`stations { which }` | `queue` | `play { list, index, shuffle }` / `{ station, which }` / `{}` | `pause` | `toggle` | `next` |
+`prev` | `stop` | `seek { pos }` | `seekBy { by }` | `shuffle { on }` | `repeat { mode }` | `watch` | `unwatch`; My PC -> app
+`music { rid, result | error }` and, after `watch`, `music { rid: 0, ev: 'state', state, why }`; `init` carries `bridges.music: 1`.
+My PC side: `js/core/music-api.js` (`MusicApi`), `js/launcher/bridges.js`, the player `js/core/music.js`, the stations `js/core/radio.js`.

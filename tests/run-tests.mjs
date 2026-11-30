@@ -402,6 +402,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'musicapi') { await musicApiTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'open') { await openTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'copy') { await copyTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'drive') { await driveTests(browser, base); await drivePhoneTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4465,6 +4466,7 @@ async function main() {
     await driveTests(browser, base);
     await copyTests(browser, base);
     await openTests(browser, base);
+    await musicApiTests(browser, base);
     await appUsbTests(browser, base);
     await sttTests(browser, base);
     await drivePhoneTests(browser, base);
@@ -9457,4 +9459,143 @@ MyPC.init({
     await tv.evaluate(() => Keyboard.close());
     check(tv.errors.length === 0 && ph2.errors.length === 0, 'no page errors ' + tv.errors.concat(ph2.errors).join('; '));
     for (const pg of [tv, ph2]) await pg.context().close();
+}
+
+// 58. MyPC.music (API 27, owner request 2026-11-30: "a game that plays music and radio stations while driving: the saved
+// playlists, the favourite radio stations, play them, never load any UI, JSON only; the game has its own controls").
+// An installed game lists MyMusic's playlists and favourite stations, plays a playlist / a folder playlist / a station on the
+// player that plays under games (the TV's AVPlay here, faked), pauses, skips, seeks, gets changes; no MyMusic window opens.
+// MYPC_ONLY=musicapi runs only these.
+async function musicApiTests(browser, base) {
+    console.log('58. MyPC.music: playlists + favourite stations as JSON, play / pause / next / prev / seek / shuffle / repeat from a game, changes pushed, no MyMusic screen');
+    const APP = 'https://cardrive.example.test/';
+    const APP_HTML = `<!doctype html><meta charset=utf-8><title>Car Drive</title><body style="background:#222;color:#fff">
+<script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>window.__ch = [];
+MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</script>`;
+    const db = { apps: {} };
+    db.apps.cardrive = { id: 'cardrive', name: 'Car Drive', url: APP, entry: APP + 'index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 1, config: {} };
+    const page = await newPage(browser, base, db);
+    const ctx = page.context();
+    // the TV's player (plays by the clock) and a test source of songs (MusicSrc.add) on every page
+    await ctx.addInitScript(() => {
+        const av = { log: [], state: 'NONE', cur: 0, t: 0, l: null, url: '' };
+        window.__av = av;
+        window.webapis = window.webapis || {};
+        window.webapis.avplay = {
+            open: (u) => { av.log.push('open ' + u); av.url = u; av.state = 'IDLE'; av.cur = 0; },
+            setListener: (l) => { av.l = l; }, setDisplayRect() {},
+            prepareAsync: (ok, err) => setTimeout(() => { if (/broken/.test(av.url)) return err('PLAYER_ERROR_INVALID_URI'); av.state = 'READY'; ok(); }, 10),
+            play: () => { av.state = 'PLAYING'; av.t = Date.now(); av.log.push('play'); },
+            pause: () => { if (av.state === 'PLAYING') av.cur += Date.now() - av.t; av.state = 'PAUSED'; av.log.push('pause'); },
+            stop: () => { av.state = 'IDLE'; }, close: () => { av.state = 'NONE'; av.log.push('close'); },
+            seekTo: (ms, ok) => { av.cur = ms; av.t = Date.now(); av.log.push('seek ' + ms); if (ok) setTimeout(ok, 1); },
+            getCurrentTime: () => av.state === 'PLAYING' ? av.cur + Date.now() - av.t : av.cur,
+            getDuration: () => 200000, getState: () => av.state
+        };
+        const songs = (dir) => [1, 2, 3].map((i) => ({ s: 'tst', p: dir + '/song' + i + '.mp3', n: 'Song ' + i + '.mp3', t: 'Road song ' + i, a: 'The Drivers' }));
+        const t = setInterval(() => {
+            if (!window.MusicSrc) return;
+            clearInterval(t);
+            MusicSrc.add('tst', {
+                list: (dir, cb) => setTimeout(() => cb(null, { dirs: [], tracks: songs(dir.p) }), 20),
+                read: (e, at, len, cb) => cb({ code: 'unsupported' }),
+                url: (e, cb) => setTimeout(() => cb(null, { url: 'https://songs.test/' + encodeURIComponent(e.p) }), 5),
+                rename: (e, n, cb) => cb({ code: 'unsupported' })
+            });
+        }, 5);
+    });
+    await page.addInitScript((a) => { if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: 'cardrive', at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, db.apps.cardrive);
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    await ctx.route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: APP_HTML }));
+    await ctx.route(/radio-browser\.info/, (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '[]' }));
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('#desk-icons .dicon');
+    // the profile's MyMusic: two playlists (songs, a folder) and two favourite stations (made in the MyMusic app)
+    await page.evaluate(() => {
+        Store.set('music_lists', [
+            { id: 'Lroad', n: 'Road trip', at: 2, tracks: [{ s: 'tst', p: '/a/one.mp3', n: 'one.mp3', t: 'Highway', a: 'Band A' }, { s: 'tst', p: '/a/two.mp3', n: 'two.mp3', t: 'Desert', a: 'Band B' }, { s: 'tst', p: '/a/three.mp3', n: '03 - Coast.mp3' }] },
+            { id: 'Lfold', n: 'USB songs', at: 1, dir: { s: 'tst', p: '/Music', n: 'Music' } }]);
+        Store.set('radio_favs', [
+            { s: 'radio', p: 'st-1', n: 'Radio Atlas', u: 'https://stream.test/atlas.mp3', i: 'https://logo.test/atlas.png', g: 'pop, news', cc: 'MA', br: 128, c: 'MP3' },
+            { s: 'radio', p: 'st-2', n: 'Medina FM', u: 'https://stream.test/medina.aac', g: 'chaabi', cc: 'MA', br: 64, c: 'AAC' }]);
+        Store.set('music', null);
+    });
+    await page.waitForFunction(() => Desktop.games().some((x) => x.id === 'app-cardrive'), null, { timeout: 10000 });
+    await Promise.all([page.waitForURL(/play=app-cardrive/), page.evaluate(() => Desktop.play(Desktop.games().find((x) => x.id === 'app-cardrive')))]);
+    await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 15000 });
+    const app = page.frames().find((x) => x.url().indexOf(APP) === 0);
+    await app.waitForFunction(() => window.__ok === 1 && MyPC.info() && MyPC.info().bridges);
+
+    const r0 = await app.evaluate(async () => ({ api: MyPC.apiLevel, br: MyPC.info().bridges.music, lists: await MyPC.music.playlists(), favs: await MyPC.music.stations(), st: await MyPC.music.state(),
+        tr: await MyPC.music.tracks('Lroad'), fold: await MyPC.music.tracks('Lfold'), none: await MyPC.music.tracks('nope').then(() => 'ok', (e) => e.code) }));
+    check(r0.api === 27 && r0.br === 1 && r0.lists.length === 2 && r0.lists[0].id === 'Lroad' && r0.lists[0].kind === 'songs' && r0.lists[0].count === 3 && r0.lists[1].kind === 'folder' && r0.lists[1].count === null
+        && r0.favs.length === 2 && r0.favs[0].id === 'st-1' && r0.favs[0].name === 'Radio Atlas' && r0.favs[0].logo === 'https://logo.test/atlas.png' && r0.favs[0].bitrate === 128 && !('u' in r0.favs[0])
+        && r0.st.has === false && r0.st.playing === false && r0.none === 'not-found',
+        'API 27: playlists (songs / folder) and favourite stations come as plain JSON (no stream address); nothing plays yet; an unknown playlist is "not-found" ' + JSON.stringify({ lists: r0.lists, f: r0.favs[0], st: r0.st }));
+    check(r0.tr.length === 3 && r0.tr[0].title === 'Highway' && r0.tr[0].artist === 'Band A' && r0.tr[2].title === 'Coast' && r0.tr[0].source === 'tst' && !('p' in r0.tr[0])
+        && r0.fold.length === 3 && r0.fold[1].title === 'Road song 2',
+        'tracks(): a playlist\'s songs (title from the tags or the file name, no path); a folder playlist is read on demand ' + JSON.stringify([r0.tr, r0.fold.length]));
+
+    // play a playlist from its second song: the TV's player plays it, no MyMusic window, the game keeps running
+    await app.evaluate(() => { MyPC.music.onChange((s, why) => window.__ch.push({ why, title: s.title, playing: s.playing, loading: s.loading })); });
+    const p1 = await app.evaluate(() => MyPC.music.playList('Lroad', { index: 1 }));
+    await app.waitForFunction(() => window.__ch.some((c) => c.playing && !c.loading && c.title === 'Desert'), null, { timeout: 5000 }).catch(() => {});
+    const s1 = await app.evaluate(() => MyPC.music.state());
+    const ui1 = await page.evaluate(() => ({ win: Win.isOpen(), cur: Win.current && Win.current(), gh: GameHost.state(), av: window.__av.log.slice(), url: location.href, eng: Music.engineName() }));
+    check(p1.title === 'Desert' && s1.playing && !s1.loading && s1.index === 1 && s1.count === 3 && s1.from.kind === 'playlist' && s1.from.id === 'Lroad' && s1.from.name === 'Road trip'
+        && ui1.eng === 'av' && ui1.av.some((x) => /two\.mp3/.test(x)) && !ui1.win && ui1.gh === 'running' && /play=app-cardrive/.test(ui1.url),
+        'playList(id, { index: 1 }) plays "Desert" on the TV\'s own player under the game; no MyMusic window, the game runs on ' + JSON.stringify({ s1, ui1 }));
+    const ch1 = await app.evaluate(() => window.__ch.slice());
+    check(ch1.length >= 1 && ch1.length < 12 && ch1[ch1.length - 1].playing, 'onChange pushes the changes (a few, not every second) ' + JSON.stringify(ch1));
+
+    // pause, toggle, next, prev, seek, shuffle, repeat
+    const r2 = await app.evaluate(async () => {
+        const o = {};
+        o.pause = await MyPC.music.pause();
+        o.toggle = await MyPC.music.toggle();
+        o.next = await MyPC.music.next();
+        await new Promise((r) => setTimeout(r, 120));
+        o.prev = await MyPC.music.prev();
+        await new Promise((r) => setTimeout(r, 120));
+        o.seek = await MyPC.music.seek(42);
+        o.shuf = await MyPC.music.setShuffle(true);
+        o.rep = await MyPC.music.setRepeat('all');
+        o.q = await MyPC.music.queue();
+        o.bad = await MyPC.music.seek('x').then(() => 'ok', (e) => e.code);
+        return o;
+    });
+    check(!r2.pause.playing && r2.toggle.playing && r2.next.title === 'Coast' && r2.prev.title === 'Desert' && Math.abs(r2.seek.pos - 42) < 1 && r2.seek.dur === 200
+        && r2.shuf.shuffle && r2.rep.repeat === 'all' && r2.q.list.length === 3 && r2.q.list[r2.q.at].title === 'Desert' && r2.bad === 'bad-request',
+        'pause / toggle / next / prev / seek(42) / setShuffle / setRepeat each answer with the new state; queue() in play order ' + JSON.stringify({ p: r2.pause.playing, t: r2.toggle.playing, n: r2.next.title, pr: r2.prev.title, s: r2.seek.pos, q: r2.q.at }));
+
+    // a folder playlist, then a favourite station (live: next = the next favourite)
+    const f1 = await app.evaluate(() => MyPC.music.playList('Lfold', { shuffle: false }));
+    check(f1.count === 3 && f1.title === 'Road song 1' && f1.from.kind === 'playlist', 'a folder playlist plays its songs ' + JSON.stringify([f1.count, f1.title]));
+    const rd = await app.evaluate(async () => {
+        const a = await MyPC.music.playStation('st-1');
+        await new Promise((r) => setTimeout(r, 150));
+        const b = await MyPC.music.state();
+        const n = await MyPC.music.next();
+        const bad = await MyPC.music.playStation('zzz').then(() => 'ok', (e) => e.code);
+        return { a, b, n, bad };
+    });
+    const rec = await page.evaluate(() => Radio.recent().map((x) => x.p));
+    check(rd.a.live && rd.a.title === 'Radio Atlas' && rd.a.station && rd.a.station.id === 'st-1' && rd.a.logo === 'https://logo.test/atlas.png' && rd.a.from.kind === 'radio' && rd.a.from.id === 'st-1'
+        && rd.b.playing && rd.b.dur === 0 && rd.n.title === 'Medina FM' && rd.n.from.id === 'st-2' && rd.bad === 'not-found' && rec[0] === 'st-1',
+        'playStation(id): the favourite plays live (no length), next = the next favourite; it counts as recently played; an unknown id is "not-found" ' + JSON.stringify({ a: rd.a.title, n: rd.n.title, rec }));
+
+    // a station that fails: the game reads state.error; My PC shows no card of its own over the game
+    await page.evaluate(() => { const f = Radio.favs(); f.push({ s: 'radio', p: 'st-3', n: 'Broken FM', u: 'https://stream.test/broken.mp3' }); Store.set('radio_favs', f); });
+    await app.evaluate(() => MyPC.music.playStation('st-3'));
+    await app.waitForFunction(() => window.__ch.length && window.__ch[window.__ch.length - 1].playing === false, null, { timeout: 5000 }).catch(() => {});
+    const e1 = await app.evaluate(() => MyPC.music.state());
+    const cards = await page.evaluate(() => [...document.querySelectorAll('#toast .nt')].map((x) => x.textContent).join(' | '));
+    check(!e1.playing && e1.error && !/Broken FM/.test(cards), 'a station that cannot play: state.error says why, no My PC card over the game ' + JSON.stringify([e1.error, cards]));
+
+    // the game's menu still plays / pauses the same music; quitting leaves the music to My PC (a quiet card shows again)
+    const st2 = await page.evaluate(() => { Music.pick(0); return new Promise((r) => setTimeout(() => r(Music.state().playing), 200)); });
+    check(st2 === true, 'the same player: My PC\'s own controls (the game menu, media keys) act on what the game started ' + st2);
+    check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
+    await ctx.close();
 }
