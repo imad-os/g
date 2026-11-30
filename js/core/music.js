@@ -44,7 +44,9 @@ var Music = (function () {
     /* ---------------- engines ---------------- */
     // Samsung's own player (webapis.avplay): one per app, file paths and http(s) streams
     var AV = (function () {
-        var cur = 0, onEnd = null, onErr = null, obj = null;
+        // tok: each open gets its own number; an open that a newer one (or a stop) replaced never starts playing (owner report
+        // 2026-11-30: a pause then play from a game played two songs at once: an old open still finishing started its song)
+        var cur = 0, onEnd = null, onErr = null, obj = null, tok = 0, mine = false;
         function api() { return typeof webapis !== 'undefined' && webapis.avplay ? webapis.avplay : null; }
         function ensureObj() {
             if (obj || typeof document === 'undefined') return;
@@ -54,28 +56,31 @@ var Music = (function () {
             obj.style.cssText = 'position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none';
             document.body.appendChild(obj);
         }
-        function close() { var a = api(); if (!a) return; try { a.stop(); } catch (e) {} try { a.close(); } catch (e2) {} cur = 0; }
+        // only a player Music opened (AVPlay is shared: MyVideos / an app's video may own it)
+        function close() { tok++; var a = api(); if (!a || !mine) return; mine = false; try { a.stop(); } catch (e) {} try { a.close(); } catch (e2) {} cur = 0; }
         return {
             name: 'av',
             ok: function () { return !!api(); },
             open: function (url, start, end, fail, ready) {
                 var a = api(), done = false;
                 close();
+                var me = tok;
+                mine = true;
                 ensureObj();
                 onEnd = end; onErr = fail;
-                function bad(e) { if (done) return; done = true; close(); fail(e); }
+                function bad(e) { if (done || me !== tok) return; done = true; close(); fail(e); }
                 try {
                     a.open(url);
                     a.setListener({
                         onbufferingstart: function () {}, onbufferingprogress: function () {}, onbufferingcomplete: function () {},
                         oncurrentplaytime: function (ms) { cur = ms; },
-                        onstreamcompleted: function () { if (onEnd) onEnd(); },
-                        onerror: function (e) { if (!done) return bad(e); if (onErr) onErr(e); },
+                        onstreamcompleted: function () { if (me === tok && onEnd) onEnd(); },
+                        onerror: function (e) { if (me !== tok) return; if (!done) return bad(e); if (onErr) onErr(e); },
                         onevent: function () {}, ondrmevent: function () {}, onsubtitlechange: function () {}
                     });
                     try { a.setDisplayRect(0, 0, 1, 1); } catch (e0) {}
                     a.prepareAsync(function () {
-                        if (done) return;
+                        if (done || me !== tok) return;
                         done = true;
                         try { a.play(); } catch (e1) { return fail(e1); }
                         if (start > 1) { try { a.seekTo(Math.floor(start * 1000), function () {}, function () {}); } catch (e2) {} }
@@ -94,7 +99,7 @@ var Music = (function () {
     })();
     // the web player: one <audio>, never in the page
     var HTML = (function () {
-        var el = null, onEnd = null, onErr = null, swapAt = -1;
+        var el = null, onEnd = null, onErr = null, swapAt = -1, tok = 0;
         function get() {
             if (el) return el;
             el = new Audio();
@@ -108,13 +113,13 @@ var Music = (function () {
             name: 'html',
             ok: function () { return typeof Audio !== 'undefined'; },
             open: function (url, start, end, fail, ready) {
-                var a = get(), done = false;
+                var a = get(), done = false, me = ++tok;
                 onEnd = null;
-                onErr = function (e) { done = true; fail(e); };
+                onErr = function (e) { if (me !== tok) return; done = true; fail(e); };
                 a.src = url;
                 var seekTo = function () { a.removeEventListener('loadedmetadata', seekTo); if (start > 1 && isFinite(a.duration)) { try { a.currentTime = Math.min(start, a.duration - 1); } catch (x) {} } };
                 a.addEventListener('loadedmetadata', seekTo);
-                var ok = function (blocked) { if (done) return; done = true; onEnd = end; ready(blocked); };
+                var ok = function (blocked) { if (done || me !== tok) return; done = true; onEnd = end; ready(blocked); };
                 var p;
                 try { p = a.play(); } catch (e) { return onErr(e); }
                 // a browser that wants a click first (autoplay rules): ready, but paused
@@ -144,7 +149,7 @@ var Music = (function () {
                 for (i = 0; i < b.length; i++) if (b.start(i) <= t + 1 && b.end(i) >= t) return Math.min(1, b.end(i) / el.duration);
                 return b.length ? Math.min(1, b.end(b.length - 1) / el.duration) : 0;
             },
-            stop: function () { if (!el) return; onEnd = onErr = null; swapAt = -1; el.pause(); el.removeAttribute('src'); try { el.load(); } catch (e) {} }
+            stop: function () { tok++; if (!el) return; onEnd = onErr = null; swapAt = -1; el.pause(); el.removeAttribute('src'); try { el.load(); } catch (e) {} }
         };
     })();
 
@@ -413,7 +418,10 @@ var Music = (function () {
     /* ---------------- playing ---------------- */
     function stopEngine() {
         gen++;
-        if (engine) { try { engine.stop(); } catch (e) {} }
+        // BOTH players, not only the one that plays: one may still be opening a song (engine is set only once it plays), and
+        // that song must never start next to the new one
+        try { AV.stop(); } catch (e) {}
+        try { HTML.stop(); } catch (e1) {}
         engine = null;
         if (blobUrl) { try { URL.revokeObjectURL(blobUrl); } catch (e2) {} blobUrl = ''; }
         if (stream) { stream.stop(); stream = null; }

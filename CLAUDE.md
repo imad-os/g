@@ -527,6 +527,10 @@
   "cannot be played" card away (the app reads `state.error`). Changes pushed at most every 150 ms (no time ticks: `pos` + `ts`).
   SDK `MyPC.music` (playlists / tracks / stations / queue / playList / playStation / play / pause / toggle / next / prev / stop / seek /
   seekBy / setShuffle / setRepeat / state / onChange). GUIDE.md section 25. Tests: `MYPC_ONLY=musicapi` (section 58).
+  **One sound at a time (imad 2026-11-30, build 204: "pause then play plays two songs at the same time")**: `stopEngine` stops BOTH players
+  (AV and HTML), not only `engine` (null while a song is still opening), and each `AV.open` / `HTML.open` has a token (`tok`): an open a newer one
+  or a stop replaced never starts playing; `AV.close` only closes an AVPlay Music opened (`mine`, AppVideo may own it). `playList` / `playStation`
+  of what is already in the player goes on (`restart: true` starts it again). Test in section 58 (fails on build 203).
 - **TV Game Mode (owner request 2026-11-28, package 3.2.0, build 193)**: Samsung's public config.xml key
   `<tizen:metadata key="http://samsung.com/tv/metadata/use.game.mode" value="true"/>` (Smart TV > Cloud Gaming > "Implementing a web app";
   no privilege, 2022+ TVs / Web Engine M85+; Seller Office refuses it for apps that also target older TVs) lets the TV use Game Mode for

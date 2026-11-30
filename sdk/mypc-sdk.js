@@ -2362,7 +2362,7 @@ var MyPC = (function () {
      * (call pause() in onDestroy if it should not). Standalone (no My PC): every call fails with code 'unsupported'.
      *   playlists() -> [{ id, name, kind: 'songs' | 'folder', count, at }]       tracks(listId) -> [track]
      *   stations('favs' | 'recent' | 'mine') -> [station]                         queue() -> { at, list: [track] }
-     *   playList(id, { index, shuffle }) / playStation(id, { which }) / play() / pause() / toggle() / next() / prev() / stop()
+     *   playList(id, { index, shuffle, restart }) / playStation(id, { which, restart }) (the one already in the player goes on) / play() / pause() / toggle() / next() / prev() / stop()
      *   seek(seconds) / seekBy(seconds) / setShuffle(on) / setRepeat('off' | 'all' | 'one')     each -> state
      *   state() -> state            onChange(fn(state, why)) -> off()
      * track { title, artist, album, dur, source, live }, station { id, name, genres, languages, country, logo, bitrate, codec, hls, own, works },
@@ -2386,8 +2386,8 @@ var MyPC = (function () {
             tracks: function (list) { return call('tracks', { list: idOf(list) }); },
             stations: function (which) { return call('stations', { which: which || 'favs' }); },
             queue: function () { return call('queue'); },
-            playList: function (list, opts) { opts = opts || {}; return call('play', { list: idOf(list), index: opts.index, shuffle: opts.shuffle }); },
-            playStation: function (st, opts) { opts = opts || {}; return call('play', { station: idOf(st), which: opts.which || 'favs' }); },
+            playList: function (list, opts) { opts = opts || {}; return call('play', { list: idOf(list), index: opts.index, shuffle: opts.shuffle, restart: opts.restart === true }); },
+            playStation: function (st, opts) { opts = opts || {}; return call('play', { station: idOf(st), which: opts.which || 'favs', restart: opts.restart === true }); },
             play: function () { return call('play'); },
             pause: function () { return call('pause'); },
             toggle: function () { return call('toggle'); },

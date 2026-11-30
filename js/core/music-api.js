@@ -13,8 +13,9 @@
  *     'tracks' { list }            -> [track]  the songs of a playlist (a folder playlist is read now, kept 5 min)
  *     'stations' { which }         -> [station]  which = 'favs' (default) | 'recent' | 'mine' (added by hand)
  *     'queue'                      -> { at, list: [track] }  what plays now, in play order (at = the one playing)
- *     'play' { list, index, shuffle } | { station, which } | {}    a playlist (from its song index) / a station (its list is the
- *                                  queue: next / prev = the next station) / {} = play on   -> state
+ *     'play' { list, index, shuffle, restart } | { station, which, restart } | {}    a playlist (from its song index) / a station
+ *                                  (its list is the queue: next / prev = the next station) / {} = play on   -> state
+ *                                  The list / station already in the player goes on where it is (no second start) unless restart.
  *     'pause' | 'toggle' | 'next' | 'prev' | 'stop' -> state      'seek' { pos } | 'seekBy' { by } (seconds) -> state
  *     'shuffle' { on } | 'repeat' { mode: 'off' | 'all' | 'one' } -> state
  *   MusicApi.watch(fn) -> off()    fn(state, why) after each change of the player (at most every 150 ms; not the time: read
@@ -143,7 +144,13 @@ var MusicApi = (function () {
         }
         cb(null, state());
     }
+    // the list / station asked for is the one already in the player (paused or playing): it goes on where it is, never a
+    // second start of it (owner report 2026-11-30: pause, then play = two songs at once). restart: true starts it again.
+    function resume(cb) { if (!Music.state().playing) Music.play(); cb(null, state()); }
     function play(a, cb) {
+        var s0 = Music.state(), f0 = s0.from || {}, c0 = s0.track;
+        if (a.station !== undefined && a.station !== null && a.station !== '' && a.restart !== true && c0 && c0.s === 'radio' && String(c0.p) === String(a.station)) return resume(cb);
+        if (a.list !== undefined && a.list !== null && a.list !== '' && a.restart !== true && s0.has && f0.list === String(a.list) && (a.index === undefined || a.index === null) && a.shuffle !== true) return resume(cb);
         if (a.station !== undefined && a.station !== null && a.station !== '') {
             var which = a.which === 'recent' || a.which === 'mine' ? a.which : 'favs';
             var l = stationList(which), id = String(a.station), at = -1;
@@ -173,8 +180,7 @@ var MusicApi = (function () {
             });
         }
         if (!Music.has()) return cb(err('empty', 'Nothing to play yet: start a playlist or a station.'));
-        Music.play();
-        cb(null, state());
+        resume(cb);
     }
 
     /* ---------------- changes, for apps that watch ---------------- */
