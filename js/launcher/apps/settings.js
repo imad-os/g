@@ -1207,7 +1207,8 @@
             if (r.kind === 'padmap') { main.appendChild(mapCard()); continue; }
             if (r.kind === 'qr') { main.appendChild(qrCard(r)); continue; }
             if (r.kind === 'motionlog') { main.appendChild(motionCard()); continue; }
-            b = el('button', 'set-row' + (r.kind === 'text' ? ' set-text' : '') + (r.danger ? ' set-danger' : '') + (r.primary ? ' set-primary' : ''));
+            // text and info rows only read out: focusable so the arrows can scroll to them, but drawn as information (css: .set-passive)
+            b = el('button', 'set-row' + (r.kind === 'text' ? ' set-text set-passive' : r.kind === 'info' ? ' set-info-row set-passive' : '') + (r.danger ? ' set-danger' : '') + (r.primary ? ' set-primary' : ''));
             b.setAttribute('data-focus', '');
             b.setAttribute('data-row', i);
             if (r.kind === 'text') { b.textContent = r.value; b.setAttribute('aria-label', r.value); }

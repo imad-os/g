@@ -11,6 +11,13 @@ html.th-android { --acc: #8ab4f8; --ink: #0b1b3a; }
 html.th-ios { --acc: #0a84ff; --ink: #fff; }
 html.th-neon { --acc: #7c8cff; --ink: #fff; }
 html.th-quest { --acc: #ffcc4d; --ink: #14110a; }
+/* focus of the rows that only show information (launcher.css .set-passive): the theme's accent, soft */
+:is(.th-win7, .th-xp, .th-mac, .th-android, .th-ios) { --pf: var(--acc); }
+html.th-neon { --pf: #a9c4ff; --pf-bg: rgba(124, 140, 255, 0.12); --pf-line: rgba(150, 180, 255, 0.28); }
+html.th-quest { --pf: #ffcc4d; --pf-bg: rgba(255, 204, 77, 0.08); --pf-line: rgba(255, 204, 77, 0.3); }
+.th-neon .set-info-row { box-shadow: inset 0 -1px 0 rgba(150, 180, 255, 0.18); }
+.th-quest .set-info-row { box-shadow: inset 0 -1px 0 rgba(77, 225, 210, 0.2); }
+.th-quest .set-info-row .set-val { color: #e6eef5; }
 :is(.th-win7, .th-xp, .th-mac, .th-android, .th-ios, .th-neon, .th-quest) :is(.btn-primary, .set-primary, .set-toggle.on, .pcard-tag) { background: var(--acc); color: var(--ink); }
 :is(.th-win7, .th-xp, .th-mac, .th-android, .th-ios, .th-neon, .th-quest) :is(.btn-primary, .set-primary):focus { background: var(--acc); filter: brightness(1.2); }
 :is(.th-win7, .th-xp, .th-mac, .th-android, .th-ios, .th-neon, .th-quest) .set-toggle.on { border-color: var(--acc); }
@@ -432,7 +439,7 @@ html.th-quest { --acc: #ffcc4d; --ink: #14110a; }
 .th-neon :is(.set-nav, .fx-side, .lb-side, .mx-side) { background: rgba(8, 10, 36, 0.4); border-right: 0; box-shadow: inset -1px 0 0 rgba(124, 150, 255, 0.3); }
 [dir="rtl"].th-neon :is(.set-nav, .fx-side, .lb-side, .mx-side) { box-shadow: inset 1px 0 0 rgba(124, 150, 255, 0.3); }
 .th-neon :is(.fx-bar-top, .fx-status) { border-color: rgba(124, 150, 255, 0.3); }
-.th-neon :where(.set-row:not(.set-primary):not(.set-text), .set-wps, .set-qr, .set-padtest, .fx-path, .fx-item, .memo-item, .cal-day:not(.cal-today), .cal-ev, .cal-frow,
+.th-neon :where(.set-row:not(.set-primary):not(.set-passive), .set-wps, .set-qr, .set-padtest, .fx-path, .fx-item, .memo-item, .cal-day:not(.cal-today), .cal-ev, .cal-frow,
     .lb-tab, .lb-scope-btn, .st-row, .st-card, .st-search, .br-search, .br-bar, .pcard, .mp-room, .pic-cell, .pill-btn, .btn:not(.btn-primary), .mx-set-row, .wx-card) {
     border-radius: 16px; background: linear-gradient(180deg, rgba(74, 90, 200, 0.24), rgba(28, 34, 100, 0.3));
     box-shadow: inset 0 0 0 1px rgba(120, 160, 255, 0.26), inset 0 1px 0 rgba(210, 230, 255, 0.3); }
@@ -489,11 +496,11 @@ html.th-quest { --acc: #ffcc4d; --ink: #14110a; }
 .th-quest :is(.set-nav, .fx-side, .lb-side, .mx-side) { background: rgba(0, 0, 0, 0.38); border-right: 0; box-shadow: inset -2px 0 0 rgba(77, 225, 210, 0.28); }
 [dir="rtl"].th-quest :is(.set-nav, .fx-side, .lb-side, .mx-side) { box-shadow: inset 2px 0 0 rgba(77, 225, 210, 0.28); }
 .th-quest :is(.fx-bar-top, .fx-status) { border-color: rgba(77, 225, 210, 0.28); }
-.th-quest :where(.set-row:not(.set-primary):not(.set-text), .set-wps, .set-qr, .set-padtest, .set-card, .cp-tile, .fx-path, .memo-item, .cal-day:not(.cal-today), .cal-ev, .cal-frow,
+.th-quest :where(.set-row:not(.set-primary):not(.set-passive), .set-wps, .set-qr, .set-padtest, .set-card, .cp-tile, .fx-path, .memo-item, .cal-day:not(.cal-today), .cal-ev, .cal-frow,
     .lb-tab, .lb-scope-btn, .st-row, .st-card, .st-search, .br-search, .pcard, .mp-room, .pic-cell, .mx-set-row, .wx-card) {
     border-radius: 0; background: linear-gradient(90deg, rgba(20, 31, 42, 0.96), rgba(11, 17, 24, 0.92)); box-shadow: inset 4px 0 0 rgba(77, 225, 210, 0.6);
     -webkit-clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); }
-[dir="rtl"].th-quest :where(.set-row:not(.set-primary):not(.set-text), .set-wps, .set-qr, .set-padtest, .set-card, .cp-tile, .fx-path, .memo-item, .cal-day:not(.cal-today), .cal-ev, .cal-frow,
+[dir="rtl"].th-quest :where(.set-row:not(.set-primary):not(.set-passive), .set-wps, .set-qr, .set-padtest, .set-card, .cp-tile, .fx-path, .memo-item, .cal-day:not(.cal-today), .cal-ev, .cal-frow,
     .lb-tab, .lb-scope-btn, .st-row, .st-card, .st-search, .br-search, .pcard, .mp-room, .pic-cell, .mx-set-row, .wx-card) { box-shadow: inset -4px 0 0 rgba(77, 225, 210, 0.6); }
 .th-quest .set-primary { border-radius: 0; -webkit-clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); clip-path: polygon(0 0, calc(100% - 18px) 0, 100% 18px, 100% 100%, 0 100%); }
 .th-quest :is(.set-nav-btn, .fx-nav, .fx-item, .mx-nav, .mx-tile, .mx-row, .pill-btn, .icon-btn, .dm-item, .pt-game, .wx-chip, .wx-hour, .wx-day, .mx-act, .mx-cb) { border-radius: 0; }
