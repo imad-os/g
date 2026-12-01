@@ -9580,9 +9580,12 @@ async function appZipTests(browser, base) {
         badq: { 'mypc-app.json': manifest('badq', '1.0.0'), 'index.html': html }
     };
     const gets = [];
-    const page = await newPage(browser, base, {});
+    const bigApp = { id: 'bigq', name: 'Big Quest', url: SITE + 'bigq/', entry: SITE + 'bigq/index.html', icon: '', type: 'game', version: '2.0.0', enabled: true, order: 1, config: {} };
+    const page = await newPage(browser, base, { apps: { bigq: bigApp } });
     const ctx = page.context();
-    await ctx.route('https://usb-seed.test/seed', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' }));
+    let usbSeed = {};
+    await ctx.route('https://usb-seed.test/seed', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(usbSeed) }));
+    await page.addInitScript((a) => { if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: 'bigq', at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, bigApp);
     await ctx.addInitScript(USB_MOCK, D);
     await routeHosted(page, { offline: true });
     await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
@@ -9656,6 +9659,16 @@ async function appZipTests(browser, base) {
         'only the zip is downloaded, in Range pieces through the release redirect (no file list, no file by file) ' + JSON.stringify(zipGets.slice(0, 3)));
     check(!z.inApp.some((p) => /\.zip$/.test(p)) && z.saved.bytes === text.length + big.length + 7 + html.length + manifest('bigq', '2.0.0').length,
         'the zip is removed from the drive once unpacked; saved.json has the unpacked size ' + JSON.stringify([z.inApp.filter((p) => p.indexOf('/') < 0), z.saved.bytes]));
+
+    // the start screen of a "zip": true app shows a green "ZIP install" chip (owner request 2026-12-01, build 208)
+    usbSeed = await page.evaluate(() => window.__usb.dump());
+    await page.goto(base + 'index.html?play=app-bigq');
+    await page.waitForFunction(() => /ZIP install/.test((document.getElementById('game-loading-info') || {}).textContent || ''), null, { timeout: 30000 }).catch(() => {});
+    const chip = await page.evaluate(() => { const c = document.querySelector('#game-loading-info .gl-chip-zip'); return c ? [c.textContent, getComputedStyle(c).color] : null; });
+    check(chip && chip[0] === 'ZIP install' && /rgb\(126, 226, 160\)/.test(chip[1]), 'the start screen shows a green "ZIP install" chip ' + JSON.stringify(chip));
+    if (process.env.MYPC_SHOTS) await page.screenshot({ path: path.join(process.env.MYPC_SHOTS, 'appzip-chip.png') });
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('#desk-icons .dicon');
 
     gets.length = 0;
     const p1 = await save('plainq', '1.0.0');

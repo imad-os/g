@@ -218,7 +218,7 @@ var AppUsb = (function () {
                     var dir = appDir + '/' + s.key, entry = safePath(s.entry);
                     UsbFs.stat(dir + '/' + entry, function (e2, x) {
                         if (e2 || !x.exists) return next();
-                        var copy = { id: id, dir: dir, entry: entry, depth: entry.split('/').length - 1, uri: uri(dir + '/' + entry), v: s.v || '', name: s.name || '', drive: d.name, drivePath: d.path, at: s.at || 0, bytes: +s.bytes || 0 };
+                        var copy = { id: id, dir: dir, entry: entry, depth: entry.split('/').length - 1, uri: uri(dir + '/' + entry), v: s.v || '', name: s.name || '', drive: d.name, drivePath: d.path, at: s.at || 0, bytes: +s.bytes || 0, zip: !!s.zip };
                         found[id] = { at: Date.now(), copy: copy };
                         cb(copy);
                     });

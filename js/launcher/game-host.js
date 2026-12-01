@@ -162,6 +162,8 @@ var GameHost = (function () {
         if (r && r.prev && v && r.prev !== v) chips.push({ text: t('glUpdated').replace('%v', r.prev), cls: 'gl-chip-new' });
         var bytes = r ? (r.usb && r.usb.bytes) || r.bytes || 0 : 0;
         if (bytes > 0) chips.push({ text: bytes >= 1048576 ? (Math.round(bytes / 104857.6) / 10) + ' MB' : Math.max(1, Math.round(bytes / 1024)) + ' KB' });
+        // "zip": true (owner request 2026-12-01): installed from one zip of the app's GitHub release, a green chip
+        if (r && ((r.usb && r.usb.zip) || (typeof AppLive !== 'undefined' && AppLive.zip && AppLive.zip(game.id)))) chips.push({ text: t('glZip'), cls: 'gl-chip-zip' });
         if (r && r.later) chips.push({ text: t('glAvailable').replace('%v', r.later), cls: 'gl-chip-new' });
         if (!r || r.usb || r.run || !r.prepare) chips.push(r ? (r.usb ? (r.usb.chosen ? { text: t('glInstalled').replace('%d', r.usb.drive || 'USB'), cls: 'gl-chip-run' } : { text: t('glUsb').replace('%d', r.usb.drive || 'USB'), cls: 'gl-chip-warn' }) : { text: t(r.run === 'usb' ? 'glOnlineNow' : 'glOnline'), cls: 'gl-chip-run' }) : { text: t('glBuiltIn') });
         box.innerHTML = '';
