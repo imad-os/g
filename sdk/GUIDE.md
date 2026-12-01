@@ -97,6 +97,7 @@ The site **MUST** be served over **https** and must allow other sites to read `m
 | `services` | optional push notification services, up to 3: `[{ "id": "goals", "file": "services/notify.js", "every": 5, "title": "Goal alerts" }]` (section 16) |
 | `widgets` | optional desktop widgets, up to 3: `[{ "id": "stars", "title": "Star Catcher", "file": "widgets/stars.js", "size": "medium", "every": 15 }]` (section 18) |
 | `offline` | optional: the paths saved on a USB drive for when the internet fails (`"dist/"` = a folder), or `false` = never saved (section 22) |
+| `zip` | optional, for big apps and games (20 MB and more): `true` = TVs install the whole app from ONE zip in your GitHub release `v<version>` instead of file by file (section 27) |
 
 ## 4. The SDK API
 
@@ -1561,6 +1562,8 @@ Nothing to do for most apps; follow these rules so the copy works:
   `.sh` / `.ps1` and `package.json`. To choose exactly, list paths in `mypc-app.json` (a path ending with `/` = the whole folder):
   `"offline": ["index.html", "mypc-app.json", "icon.svg", "dist/", "assets/", "css/"]`. `"offline": false` = never saved.
   Not on GitHub Pages: only the entry page and the files it links directly. 1 GB and 4000 files at most.
+  **Big app or game (20 MB and more)?** Add `"zip": true` and the zip workflow (section 27): the TV then downloads
+  one zip instead of every file one by one.
 - **The SDK `<script>` stays as it is** (`https://imad-os.github.io/g/sdk/mypc-sdk.js`): the saved page gets a saved SDK.
   Scripts and styles from other sites (CDNs) linked by your pages are saved too; anything your code loads from the
   internet at run time is not.
@@ -1830,3 +1833,88 @@ Protocol (for reference): app -> My PC `files { rid, op, args }` with `op` = `in
 `read { path, start, end }` | `write { path, data: ArrayBuffer, append }` | `mkdir { path }` | `remove { path }`; My PC -> app
 `files { rid, result | error }` (`read` answers `{ buf, size }`); `init` carries `bridges.files: 1`. My PC side:
 `js/core/app-data.js` (`AppData`), `js/launcher/bridges.js`, the drive `js/core/usb-fs.js`.
+
+---
+
+## 27. Big apps and games: one zip from a GitHub release (`"zip": true`, My PC build 207, TV only)
+
+Section 22: on a TV with a USB drive My PC **installs** your app in `<drive>/MyPC/Apps/<id>/`. Normally it downloads
+your files **one by one** (GitHub's file list, then each file). For a big game (20 MB and more, hundreds of files) that is slow.
+With `"zip": true` My PC downloads **one zip of the whole app** from your GitHub release instead, unpacks it on the
+drive and then does exactly what it does for every app (same folder, same `saved.json`, same "Update available",
+same offline copy). **It is optional**: without `"zip"` nothing changes, and when the zip is missing My PC falls back to
+file by file by itself.
+
+**For an AI assistant:** to turn this on for an app, do exactly steps 1 to 4, then check step 5. Nothing else in the app changes.
+
+### 1. `mypc-app.json`
+
+Add one field (keep every other field as it is):
+
+```json
+{ "mypc": 1, "id": "tangier-taxi", "name": "Tangier TAXI", "type": "game", "entry": "index.html",
+  "icon": "icon.png", "version": "1.4.0", "zip": true }
+```
+
+| `"zip"` | What My PC downloads |
+|---|---|
+| `true` | the file **`mypc-app.zip`** of the release tagged **`v<version>`** (`"version": "1.4.0"` -> release `v1.4.0`) of the repository behind your `https://<owner>.github.io/<repo>/` address. On another address (own domain), also add `"repo": "<owner>/<repo>"`. |
+| `"<address>"` | that zip instead (absolute, or relative to your site, e.g. `"mypc-app.zip"` for a zip GitHub Pages serves next to `index.html`). The server must answer `Range` requests. Rarely needed. |
+| missing / `false` | file by file, as before |
+
+### 2. The workflow (makes the zip: copy it, do not write your own)
+
+Copy **https://raw.githubusercontent.com/imad-os/g/main/sdk/zip/mypc-zip.yml** unchanged to
+**`.github/workflows/mypc-zip.yml`** in your app's repository and commit it. On every push to `main` it:
+
+1. finds your app's root folder: the folder with `mypc-app.json` (the repository's root, else `docs/`; set `APP_DIR`
+   in the file only for another folder);
+2. zips that **whole folder** as GitHub Pages serves it (everything except `.git/`, `.github/` and an older `mypc-app.zip`),
+   files at the top of the zip (`index.html`, not `my-game/index.html`);
+3. creates the release **`v<version>`** (from your `mypc-app.json`) with the zip as its file **`mypc-app.zip`**, or replaces
+   the zip in it when the release already exists. When the folder did not change since that zip, it does nothing.
+
+It needs no secret and no setting (it uses the repository's own `GITHUB_TOKEN` with `contents: write`). Your site keeps
+being published by GitHub Pages exactly as before (*Deploy from a branch*): the workflow only adds the release.
+
+### 3. Build first (only for apps with a build step)
+
+The zip is made from the **committed** folder. A Vite / bundler app commits its built site (e.g. `docs/`, with its
+`mypc-app.json`) as it already does for GitHub Pages; the workflow then zips that folder.
+
+### 4. Publish a version
+
+Bump `version` in `mypc-app.json` (and the `?v=` on your files, section 10) and push to `main`, as always. Wait until both
+are green in the repository's **Actions** tab: *pages build and deployment* and *My PC zip*. The release `v<version>` now
+has `mypc-app.zip` (repository > Releases).
+
+### 5. Check
+
+- `https://github.com/<owner>/<repo>/releases/tag/v<version>` lists `mypc-app.zip`.
+- Download it and open it: `index.html` (your `entry`) and `mypc-app.json` are at the top, not in a folder.
+- `https://<owner>.github.io/<repo>/mypc-app.json` shows the same `version` and `"zip": true`.
+
+### How My PC uses it
+
+- Right before saving / updating your app on the drive, My PC reads your `mypc-app.json`, asks GitHub for the release
+  `v<version>` (api.github.com) and downloads `mypc-app.zip` in 4 MB `Range` pieces (a stopped download goes on where it
+  stopped), to `<drive>/MyPC/Apps/<id>/<key>.zip`.
+- It unpacks it into the new version's folder, checking every file (size + CRC-32), points the SDK `<script>` of your
+  pages at a copy saved with the app (section 22), writes `saved.json` and **removes the zip**. Only then the new
+  version is used; a half-done or broken one never is.
+- **The same version re-zipped** (you pushed a change without bumping `version`) is noticed (the release file changed)
+  and installed again, like a changed file is without a zip.
+- **No release `v<version>`, or no `mypc-app.zip` in it** (e.g. the TV asked before the workflow finished): that version is
+  saved file by file as before. Nothing breaks; it is only slower.
+- Online, the app still opens from your site unless the player installed it (section 10, "Opens from"); `"zip"` only
+  changes how the USB copy is downloaded.
+
+### Zip rules (the workflow already follows them; for a zip made another way)
+
+- Plain `.zip`, files **stored** or **deflated** (no other method, no password, no zip64): under 4 GB, and 1 GB / 4000
+  files unpacked at most.
+- Your `entry` page at the top of the zip. When everything sits in ONE top folder (`my-game/...`), My PC drops that folder.
+- Names: forward slashes, no `..` (refused: the whole zip is refused), names a USB drive accepts. Dot files (`.nojekyll`)
+  and `__MACOSX/` are left out.
+
+My PC side: `js/core/app-usb.js` (`zipSource`, `fromZip`), `js/core/app-zip.js` (`AppZip`). Tests: `MYPC_ONLY=appzip`.

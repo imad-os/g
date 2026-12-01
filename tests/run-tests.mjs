@@ -404,6 +404,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'appzip') { await appZipTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'files') { await appFilesTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'musicapi') { await musicApiTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'open') { await openTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -9535,6 +9536,140 @@ MyPC.init({
 // playlists, the favourite radio stations, play them, never load any UI, JSON only; the game has its own controls").
 // An installed game lists MyMusic's playlists and favourite stations, plays a playlist / a folder playlist / a station on the
 // player that plays under games (the TV's AVPlay here, faked), pauses, skips, seeks, gets changes; no MyMusic window opens.
+// 60. Big apps as one zip (owner request 2026-12-01): "zip": true in mypc-app.json = the asset mypc-app.zip of the GitHub release
+// v<version> is downloaded (Range pieces, through GitHub's redirect), unpacked on the drive (stored + deflated files, the zipped
+// top folder dropped, dot files left out), the pages get the saved SDK, the zip is removed. No release = file by file as before;
+// a broken zip never becomes the copy. MYPC_ONLY=appzip.
+function makeZip(entries) {
+    const crcT = new Int32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crcT[n] = c; }
+    const crc = (b) => { let x = -1; for (let i = 0; i < b.length; i++) x = crcT[(x ^ b[i]) & 255] ^ (x >>> 8); return (x ^ -1) >>> 0; };
+    const locals = [], cds = []; let off = 0;
+    for (const e of entries) {
+        const name = Buffer.from(e.name), data = Buffer.isBuffer(e.data) ? e.data : Buffer.from(e.data || ''), method = e.store ? 0 : 8;
+        const body = method ? zlibSync.deflateRawSync(data) : data, c = e.badCrc ? 12345 : crc(data);
+        const lh = Buffer.alloc(30); lh.writeUInt32LE(0x04034b50, 0); lh.writeUInt16LE(20, 4); lh.writeUInt16LE(0x800, 6); lh.writeUInt16LE(method, 8);
+        lh.writeUInt32LE(c, 14); lh.writeUInt32LE(body.length, 18); lh.writeUInt32LE(data.length, 22); lh.writeUInt16LE(name.length, 26);
+        const cd = Buffer.alloc(46); cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(0x800, 8); cd.writeUInt16LE(method, 10);
+        cd.writeUInt32LE(c, 16); cd.writeUInt32LE(body.length, 20); cd.writeUInt32LE(data.length, 24); cd.writeUInt16LE(name.length, 28); cd.writeUInt32LE(off, 42);
+        locals.push(lh, name, body); cds.push(cd, name); off += 30 + name.length + body.length;
+    }
+    const cdBuf = Buffer.concat(cds), end = Buffer.alloc(22);
+    end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10); end.writeUInt32LE(cdBuf.length, 12); end.writeUInt32LE(off, 16);
+    return Buffer.concat([...locals, cdBuf, end]);
+}
+async function appZipTests(browser, base) {
+    console.log('60. Big apps as one zip from a GitHub release ("zip": true): downloaded, unpacked on the USB drive, file by file without a release');
+    const D = '/opt/media/USBDriveA1', SITE = 'https://tester.github.io/';
+    let REL = '';
+    const big = Buffer.alloc(6 * 1024 * 1024 + 7); for (let i = 0; i < big.length; i++) big[i] = (i * 2654435761 >>> 13) & 255;
+    const text = Buffer.from('let level = 1;\n'.repeat(90000));
+    const sum = (b) => { let h = 0; for (let i = 0; i < b.length; i++) h = (h * 31 + b[i]) >>> 0; return b.length + ':' + h; };
+    const html = '<!doctype html><meta charset=utf-8><title>Big</title><script src="https://imad-os.github.io/g/sdk/mypc-sdk.js"></script><script src="js/game.js"></script>';
+    const manifest = (id, v) => JSON.stringify({ mypc: 1, id, name: id, type: 'game', entry: 'index.html', version: v, zip: true });
+    const zips = {
+        bigq: makeZip([
+            { name: 'bigq/index.html', data: html }, { name: 'bigq/mypc-app.json', data: manifest('bigq', '2.0.0') }, { name: 'bigq/js/game.js', data: text },
+            { name: 'bigq/assets/', data: '' }, { name: 'bigq/assets/big.bin', data: big, store: true }, { name: 'bigq/levels/one.json', data: '{"n":1}', store: true },
+            { name: 'bigq/.nojekyll', data: '' }
+        ]),
+        badq: makeZip([{ name: 'index.html', data: html }, { name: 'js/game.js', data: text, badCrc: true }])
+    };
+    const sites = {
+        bigq: { 'mypc-app.json': manifest('bigq', '2.0.0'), 'index.html': html, 'js/game.js': text },
+        plainq: { 'mypc-app.json': manifest('plainq', '1.0.0'), 'index.html': html, 'js/game.js': text, 'tests/x.mjs': 'no' },
+        badq: { 'mypc-app.json': manifest('badq', '1.0.0'), 'index.html': html }
+    };
+    const gets = [];
+    const page = await newPage(browser, base, {});
+    const ctx = page.context();
+    await ctx.route('https://usb-seed.test/seed', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: '{}' }));
+    await ctx.addInitScript(USB_MOCK, D);
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    const H = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Expose-Headers': 'Content-Range' };
+    const serveBuf = (r, buf, type) => {
+        const m = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range || '');
+        if (m) { const a = +m[1], b = Math.min(+m[2], buf.length - 1); return r.fulfill({ status: 206, headers: Object.assign({ 'Content-Type': type, 'Content-Range': `bytes ${a}-${b}/${buf.length}` }, H), body: buf.subarray(a, b + 1) }); }
+        r.fulfill({ status: 200, headers: Object.assign({ 'Content-Type': type }, H), body: buf });
+    };
+    await ctx.route(SITE + '**', (r) => {
+        if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: H });
+        const u = new URL(r.request().url()), parts = u.pathname.split('/').filter(Boolean), id = parts[0], rel = parts.slice(1).join('/');
+        gets.push('site ' + id + '/' + rel);
+        const f = sites[id] && sites[id][rel];
+        if (f === undefined) return r.fulfill({ status: 404, headers: H, body: '' });
+        serveBuf(r, Buffer.isBuffer(f) ? f : Buffer.from(f), TYPES[path.extname(rel)] || 'application/octet-stream');
+    });
+    await ctx.route('https://api.github.com/repos/**', (r) => {
+        const u = r.request().url();
+        gets.push('api ' + u.slice('https://api.github.com/repos/tester/'.length));
+        const m = /tester\/([^/]+)\/releases\/tags\/v([^/?]+)/.exec(u);
+        if (m) {
+            if (!zips[m[1]]) return r.fulfill({ status: 404, headers: H, body: '{"message":"Not Found"}' });
+            return r.fulfill({ status: 200, contentType: 'application/json', headers: H, body: JSON.stringify({ tag_name: 'v' + m[2], assets: [{ id: 777001, name: 'mypc-app.zip', size: zips[m[1]].length, state: 'uploaded', browser_download_url: REL + m[1] + '/releases/download/v' + m[2] + '/mypc-app.zip' }] }) });
+        }
+        const t = /tester\/([^/]+)\/git\/trees/.exec(u), id = t && t[1];
+        const tree = Object.keys(sites[id] || {}).map((p) => ({ path: p, type: 'blob', size: Buffer.from(sites[id][p]).length, sha: crypto.createHash('sha1').update(sites[id][p]).digest('hex') }));
+        r.fulfill({ status: 200, contentType: 'application/json', headers: H, body: JSON.stringify({ sha: 'ccccccc333', tree }) });
+    });
+    // GitHub answers a release download with a redirect to its file storage, which answers Range (a real local server: routes
+    // do not see the request a redirect makes)
+    const relSrv = http.createServer((q, res) => {
+        const hd = Object.assign({}, H);
+        if (q.method === 'OPTIONS') { res.writeHead(204, hd); return res.end(); }
+        const m = /^\/tester\/([a-z]+)\/releases\/download\//.exec(q.url);
+        if (m) { gets.push('release ' + q.url.slice('/tester/'.length)); res.writeHead(302, Object.assign(hd, { Location: '/objects/' + m[1] + '.zip' })); return res.end(); }
+        const o = /^\/objects\/([a-z]+)\.zip$/.exec(q.url), buf = o && zips[o[1]];
+        if (!buf) { res.writeHead(404, hd); return res.end(); }
+        const rg = /bytes=(\d+)-(\d+)/.exec(q.headers.range || '');
+        gets.push('zip ' + o[1] + ' ' + (q.headers.range || 'whole'));
+        if (rg) { const x = +rg[1], y = Math.min(+rg[2], buf.length - 1); res.writeHead(206, Object.assign(hd, { 'Content-Type': 'application/zip', 'Content-Range': `bytes ${x}-${y}/${buf.length}` })); return res.end(buf.subarray(x, y + 1)); }
+        res.writeHead(200, Object.assign(hd, { 'Content-Type': 'application/zip' })); res.end(buf);
+    });
+    await new Promise((ok) => relSrv.listen(0, '127.0.0.1', ok));
+    REL = 'http://127.0.0.1:' + relSrv.address().port + '/tester/';
+    if (process.env.DBG) { page.on('console', (m) => /CORS|redirect|Range|blocked/i.test(m.text()) && console.log('  console: ' + m.text().slice(0, 300))); page.on('requestfailed', (q) => console.log('  failed: ' + q.url() + ' ' + (q.failure() || {}).errorText)); }
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('#desk-icons .dicon');
+    const save = async (id, v) => {
+        await page.evaluate(([id, v, S]) => { AppUsb.want({ id, name: id, url: S + id + '/', entry: S + id + '/index.html', version: v }); AppUsb.now(); }, [id, v, SITE]);
+        await page.waitForFunction((id) => { const a = AppUsb._state().st.apps[id]; return a && (a.state === 'saved' || a.state === 'error') && !AppUsb._state().run; }, id, { timeout: 90000 }).catch(() => {});
+        return page.evaluate(([D, id]) => {
+            const t = window.__usb.tree, A = D + '/MyPC/Apps/' + id, saved = JSON.parse(window.__usb.text(A + '/saved.json') || 'null'), dir = saved ? A + '/' + saved.key : '';
+            return { rec: AppUsb._state().st.apps[id], saved, inApp: Object.keys(t).filter((k) => k.indexOf(A + '/') === 0).map((k) => k.slice(A.length + 1)).sort(),
+                     files: dir ? Object.keys(t).filter((k) => k.indexOf(dir + '/') === 0 && t[k] !== true).map((k) => k.slice(dir.length + 1)).sort() : [],
+                     big: dir ? window.__usb.sum(dir + '/assets/big.bin') : '', js: dir ? window.__usb.sum(dir + '/js/game.js') : '', html: dir ? window.__usb.text(dir + '/index.html') : '' };
+        }, [D, id]);
+    };
+
+    gets.length = 0;
+    const z = await save('bigq', '2.0.0');
+    if (process.env.DBG) console.log(gets);
+    check(z.rec.state === 'saved' && z.saved && /^v2\.0\.0-z777001$/.test(z.saved.key) && z.saved.zip === REL + 'bigq/releases/download/v2.0.0/mypc-app.zip',
+        '"zip": true: the zip of release v2.0.0 is the copy ' + JSON.stringify([z.rec.state, z.rec.err, z.rec.msg, z.saved && z.saved.key]));
+    check(JSON.stringify(z.files) === JSON.stringify(['__mypc/mypc-sdk.js', 'assets/big.bin', 'index.html', 'js/game.js', 'levels/one.json', 'mypc-app.json']),
+        'unpacked: the zipped top folder dropped, dot files left out, the saved SDK next to it ' + JSON.stringify(z.files));
+    check(z.big === sum(big) && z.js === sum(text), 'every file byte for byte (6 MB stored, 1.3 MB deflated) ' + JSON.stringify([z.big, z.js]));
+    check(/src="__mypc\/mypc-sdk\.js"/.test(z.html) && !/imad-os/.test(z.html), 'the page loads the SDK saved next to it');
+    const zipGets = gets.filter((g) => /^zip bigq/.test(g));
+    check(zipGets.length >= 2 && zipGets.every((g) => / bytes=/.test(g)) && !gets.some((g) => /git\/trees|site bigq\/js\//.test(g)),
+        'only the zip is downloaded, in Range pieces through the release redirect (no file list, no file by file) ' + JSON.stringify(zipGets.slice(0, 3)));
+    check(!z.inApp.some((p) => /\.zip$/.test(p)) && z.saved.bytes === text.length + big.length + 7 + html.length + manifest('bigq', '2.0.0').length,
+        'the zip is removed from the drive once unpacked; saved.json has the unpacked size ' + JSON.stringify([z.inApp.filter((p) => p.indexOf('/') < 0), z.saved.bytes]));
+
+    gets.length = 0;
+    const p1 = await save('plainq', '1.0.0');
+    check(p1.rec.state === 'saved' && /^v1\.0\.0-ccccccc$/.test(p1.saved.key) && JSON.stringify(p1.files) === JSON.stringify(['__mypc/mypc-sdk.js', 'index.html', 'js/game.js', 'mypc-app.json'])
+        && gets.some((g) => /releases\/tags\/v1\.0\.0/.test(g)) && gets.some((g) => /git\/trees/.test(g)),
+        '"zip": true but no release for this version: saved file by file as before ' + JSON.stringify([p1.rec.state, p1.saved && p1.saved.key, p1.files]));
+
+    const b1 = await save('badq', '1.0.0');
+    check(b1.rec.state === 'error' && b1.rec.err === 'bad' && !b1.saved && !b1.inApp.some((p) => /\.zip$|saved\.json/.test(p)),
+        'a broken zip (wrong checksum) never becomes the copy, and is removed to be downloaded again ' + JSON.stringify([b1.rec.state, b1.rec.msg, b1.inApp]));
+    await page.context().close();
+    relSrv.close();
+}
+
 // 59. MyPC.files (API 28, owner request 2026-12-01): each app's own folder MyPC/Data/<id> on the USB drive, seen by the app as "/";
 // read / write / append / list / delete inside it only, ".." and the rest refused, the real path never shown. MYPC_ONLY=files.
 async function appFilesTests(browser, base) {

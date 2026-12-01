@@ -1,0 +1,75 @@
+# My PC: puts the WHOLE app in one zip (mypc-app.zip) and attaches it to the GitHub release v<version>.
+# With "zip": true in mypc-app.json, a TV with a USB drive downloads this one zip instead of the files one by one
+# (much faster for big games). Guide: https://imad-os.github.io/g/sdk/GUIDE.md, section 27.
+#
+# Copy this file, unchanged, to .github/workflows/mypc-zip.yml in your app's repository. Nothing to set up:
+# it runs on every push to main (and by hand: Actions > My PC zip > Run workflow).
+name: My PC zip
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write          # to create the release and upload the zip
+
+concurrency:
+  group: mypc-zip
+  cancel-in-progress: false
+
+jobs:
+  zip:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Zip the app folder and attach it to release v<version>
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # The app's root folder = the folder that holds mypc-app.json and the entry page (what GitHub Pages serves).
+          # Empty = found by itself: the repository's root, else docs/. Set it only for another folder (e.g. "site").
+          APP_DIR: ''
+        run: |
+          set -euo pipefail
+          dir="${APP_DIR}"
+          if [ -z "$dir" ]; then
+            if [ -f mypc-app.json ]; then dir=.; elif [ -f docs/mypc-app.json ]; then dir=docs; else
+              echo "::error::No mypc-app.json at the repository's root or in docs/. Set APP_DIR."; exit 1; fi
+          fi
+          [ -f "$dir/mypc-app.json" ] || { echo "::error::No $dir/mypc-app.json"; exit 1; }
+          ver=$(jq -r '.version // empty' "$dir/mypc-app.json")
+          [ -n "$ver" ] || { echo "::error::mypc-app.json has no \"version\""; exit 1; }
+          if [ "$(jq -r '.zip // false' "$dir/mypc-app.json")" = "false" ]; then
+            echo "::warning::mypc-app.json has no \"zip\": true; My PC will not use this zip until you add it."
+          fi
+          tag="v$ver"
+          tree=$(git rev-parse "HEAD:$( [ "$dir" = . ] && echo '' || echo "$dir" )")
+
+          # same files as the zip already in this release: nothing to do (TVs do not download it again)
+          if gh release view "$tag" --json body,assets -q '.body + " " + ([.assets[].name] | join(" "))' > rel.txt 2>/dev/null; then
+            if grep -q "mypc-tree: $tree" rel.txt && grep -q "mypc-app.zip" rel.txt; then
+              echo "Release $tag already has the zip of these files ($tree)."; exit 0
+            fi
+            exists=1
+          else
+            exists=0
+          fi
+
+          # the WHOLE app folder, as GitHub Pages serves it (only git's own folders and older zips left out)
+          rm -f "$GITHUB_WORKSPACE/mypc-app.zip"
+          (cd "$dir" && zip -r -9 -X -q "$GITHUB_WORKSPACE/mypc-app.zip" . -x '.git/*' '.github/*' 'mypc-app.zip')
+          size=$(stat -c %s "$GITHUB_WORKSPACE/mypc-app.zip")
+          echo "mypc-app.zip: $size bytes, $(unzip -Z1 mypc-app.zip | wc -l) entries, from '$dir'"
+          [ "$size" -lt 2000000000 ] || { echo "::error::The zip is over 2 GB"; exit 1; }
+          unzip -l mypc-app.zip | grep -q " $(jq -r '.entry // "index.html"' "$dir/mypc-app.json")\$" || echo "::warning::The entry page is not at the top of the zip."
+
+          notes="The whole app for My PC (\"zip\": true). Made by .github/workflows/mypc-zip.yml from commit $GITHUB_SHA.
+          mypc-tree: $tree"
+          if [ "$exists" = 1 ]; then
+            gh release upload "$tag" mypc-app.zip --clobber
+            gh release edit "$tag" --notes "$notes"
+          else
+            gh release create "$tag" mypc-app.zip --title "$tag" --notes "$notes" --target "$GITHUB_SHA"
+          fi
+          echo "Release $tag: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"

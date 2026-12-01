@@ -498,6 +498,13 @@
   folder `<drive>/MyPC/Data/<id>/` = `MyPC.files` (`js/core/app-data.js` `AppData`, bridge `files`, no prompt): the app sees it as `/`, any `..`,
   dot names, names FAT refuses = `bad-request`, messages never carry the real path, 16 MB per call, `nousb` without a drive. GUIDE.md section 26.
   Tests: `MYPC_ONLY=files` (section 59), migration in `MYPC_ONLY=appusb`.
+- **Big apps as one zip (owner request 2026-12-01, build 207)**: `"zip": true` in an app's mypc-app.json = `AppUsb` downloads the asset
+  `mypc-app.zip` of the app's GitHub release `v<version>` (api.github.com `releases/tags`, repo from the github.io address or `"repo"`; or
+  `"zip": "<address>"`) to `<id>/<key>.zip` (key `v<ver>-z<asset id>`), unpacks it with `js/core/app-zip.js` (`AppZip`: stored / deflate via
+  DecompressionStream 'deflate-raw', size + CRC-32 per file, one top folder dropped, dot files left out, `..` refused), removes the zip, then the
+  pages / saved.json as always. No release or no zip = file by file (unchanged). The app's workflow is `sdk/zip/mypc-zip.yml` (zips the WHOLE
+  folder with mypc-app.json: root, else docs/; release v<version>, `mypc-tree:` in the notes = skip when unchanged). GUIDE.md section 27.
+  Tests: `MYPC_ONLY=appzip` (section 60; the release redirect is a real local server, routes do not see redirected requests).
 - **Speech to text (API 24, owner request 2026-11-20)**: `js/core/stt.js` (`Stt`) + strings `js/core/i18n-stt.js` (keep `sttPrivacy` true),
   Control Panel > **Speech to text** (page `speech`, per profile key `stt` { on (off by default), lang auto / en / fr / es / ar, engine auto / ai }, Try it).
   Engines: the phone's own recognizer (Buttons mode phone whose hello has `caps.sr`: Chrome on a phone; protocol `stt` / `sr` in controllers.js +
