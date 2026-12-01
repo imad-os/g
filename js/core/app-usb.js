@@ -17,6 +17,11 @@
  *   TV every file:// page would otherwise share My PC's storage); the SDK (API 23) then serves the app's fetch() from the
  *   drive (MyPC.usb copy bridge 'usbfile') and gives it a memory localStorage.
  *
+ * Big apps and games (owner request 2026-12-01): "zip": true in mypc-app.json = the whole app comes as ONE zip, the asset
+ *   mypc-app.zip of the GitHub release v<version> (made by sdk/zip/mypc-zip.yml in the app's repository), or "zip": "<address>";
+ *   downloaded to <id>/<key>.zip, unpacked into <id>/<key>/ (js/core/app-zip.js), then the pages and saved.json as always.
+ *   No release / no zip for that version = saved file by file as before.
+ *
  *   AppUsb.supported() / on() / setOn(v)            TV-wide switch arc_dev_appusb_on (default on), Control Panel > System
  *   AppUsb.init({ game })                             both pages (one tab runs it: lease)
  *   AppUsb.want({ id, name, url, entry, version })    an app opened online: save / update it when a drive is there
@@ -67,7 +72,7 @@ var AppUsb = (function () {
     var onBytes = null;
     function get(url, type, range, cb) {
         var x = new XMLHttpRequest(), done = false, stall = 0, tick = onBytes;
-        function end(e, d, s) { if (done) return; done = true; clearTimeout(stall); cb(e, d, s); }
+        function end(e, d, s) { if (done) return; done = true; clearTimeout(stall); cb(e, d, s, x); }
         function alive() { clearTimeout(stall); stall = setTimeout(function () { try { x.abort(); } catch (e) {} end(err('network', 'Stalled ' + Math.round(STALL_MS / 1000) + ' s: ' + url)); }, STALL_MS); }
         try {
             x.open('GET', url, true);
@@ -275,6 +280,17 @@ var AppUsb = (function () {
                 cb(null, { key: key, files: list, entry: entry, bytes: bytes });
             }
             var ver = 'v' + UsbFs.safeName(rec.v || '0').replace(/[^A-Za-z0-9._-]/g, '_');
+            // "zip": true (owner request 2026-12-01): big apps ship the whole app in one zip of a GitHub release; no release
+            // for this version (or no zip in it) = saved file by file as always
+            if (m.zip && typeof AppZip !== 'undefined') {
+                return zipSource(rec, m, gh, function (e4, z) {
+                    if (e4) return cb(e4);
+                    if (!z) { try { console.warn('[AppUsb] no zip for ' + (rec.v || '?') + ': saved file by file'); } catch (x) {} return byFiles(); }
+                    cb(null, { key: ver + '-z' + z.tag, zip: z, files: [], entry: entry, bytes: z.size * 2 });
+                });
+            }
+            byFiles();
+            function byFiles() {
             if (gh) {
                 var repo = gh[2] || gh[1] + '.github.io';
                 return get('https://api.github.com/repos/' + gh[1] + '/' + repo + '/git/trees/HEAD?recursive=1', 'json', null, function (e2, tree) {
@@ -293,6 +309,33 @@ var AppUsb = (function () {
                 var paths = crawl(html).concat(only ? only.filter(function (p) { return p && p.charAt(p.length - 1) !== '/'; }) : []);
                 finish(paths.map(function (p) { return { p: p, size: -1, sha: '' }; }), ver);
             });
+            }
+        });
+    }
+    var ZIP_NAME = 'mypc-app.zip';
+    // where the zip of this version is: cb(err, { url, size, tag } | null = none, save file by file)
+    //   "zip": true            the asset mypc-app.zip of the release tagged v<version> (api.github.com, repository from the github.io
+    //                          address or "repo": "owner/name"); made by sdk/zip/mypc-zip.yml in the app's repository
+    //   "zip": "<address>"     that zip (absolute, or relative to the app's site, e.g. a zip GitHub Pages serves): its size from a
+    //                          1 byte Range answer
+    function zipSource(rec, m, gh, cb) {
+        if (typeof m.zip === 'string') {
+            var zu = /^https?:\/\//i.test(m.zip) ? m.zip : rec.url + m.zip.replace(/^\.?\//, '');
+            return get(zu, 'arraybuffer', [0, 0], function (e, d, status, x) {
+                if (e) return cb(e.code === 'missing' ? null : e);
+                var cr = /\/(\d+)\s*$/.exec((x && x.getResponseHeader && x.getResponseHeader('Content-Range')) || '');
+                var n = cr ? +cr[1] : status === 200 && d ? d.byteLength : 0;
+                if (!n) return cb(null);
+                cb(null, { url: zu, size: n, tag: 's' + n.toString(36) });
+            });
+        }
+        var repo = typeof m.repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(m.repo) ? m.repo : gh ? gh[1] + '/' + (gh[2] || gh[1] + '.github.io') : '';
+        if (!repo || !rec.v) return later(function () { cb(null); });
+        get('https://api.github.com/repos/' + repo + '/releases/tags/' + encodeURIComponent('v' + rec.v), 'json', null, function (e, r) {
+            if (e) return cb(e.code === 'missing' ? null : e);
+            var a = (r && Array.isArray(r.assets) ? r.assets : []).filter(function (x) { return x && x.name === ZIP_NAME && x.state !== 'starter'; })[0];
+            if (!a || !a.browser_download_url || !(a.size > 0)) return cb(null);
+            cb(null, { url: a.browser_download_url, size: +a.size, tag: String(a.id || a.size).slice(-10) });
         });
     }
 
@@ -396,7 +439,8 @@ var AppUsb = (function () {
                         if (drive.free && fl.bytes + 20 * 1048576 > drive.free) return end(err('full'));
                         saveCopy(job, id, drive, appDir, fl, old ? { key: old.key, sha: old.sha, dir: oldDir } : null, function (e3) {
                             if (e3) return end(e3);
-                            var s = { mypc: 1, id: id, name: r.name, v: r.v, key: fl.key, entry: fl.entry, url: r.url, at: Date.now(), n: fl.files.length, bytes: fl.bytes, sha: {} };
+                            var s = { mypc: 1, id: id, name: r.name, v: r.v, key: fl.key, entry: fl.entry, url: r.url, at: Date.now(), n: fl.files.length, bytes: fl.unpacked || fl.bytes, sha: {} };
+                            if (fl.zip) s.zip = fl.zip.url;
                             if (old && old.key !== fl.key && !legacy) { s.prev = old.key; s.pv = old.v || ''; }
                             fl.files.forEach(function (f) { if (f.sha) s.sha[f.p] = f.sha; });
                             // switched to the new copy only now, when every file of it is on the drive
@@ -406,7 +450,7 @@ var AppUsb = (function () {
                                 // the version before stays as the way back (rollback); the one before that goes
                                 if (legacy) UsbFs.removeAny(oldDir, function () {});
                                 else if (old && old.prev && old.prev !== fl.key && old.prev !== old.key) rmdir(appDir + '/' + old.prev);
-                                set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: fl.bytes, total: fl.bytes, err: '', pv: s.pv || '' });
+                                set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: s.bytes, total: s.bytes, err: '', pv: s.pv || '' });
                                 if (typeof Notify !== 'undefined' && !job.fast) Notify.show({ id: 'appusb', kind: 'ok', silent: gamePage, text: t('auDone').replace('%s', r.name || id).replace('%d', drive.name) });
                                 end(null);
                             });
@@ -427,6 +471,7 @@ var AppUsb = (function () {
         onBytes = function (loaded) { var now = Date.now(); if (now - lastTick < 500) return; lastTick = now; set(id, { done: Math.min(fl.bytes, done + loaded), total: fl.bytes }); };
         mkdirs(dir + '/' + SDK_DIR, function (e0) {
             if (e0) return cb(e0);
+            if (fl.zip) return fromZip();
             (function nextFile() {
                 if (job.stop) return cb(err('stopped'));
                 if (!online()) return cb(err('offline'));
@@ -438,6 +483,27 @@ var AppUsb = (function () {
                     gap(nextFile);
                 });
             })();
+            // the zip: downloaded next to the copy (<id>/<key>.zip, Range pieces, goes on after a stop), unpacked into it, removed;
+            // then the pages are read back from the drive and get the same changes as below
+            function fromZip() {
+                var zp = appDir + '/' + fl.key + '.zip';
+                saveFile(job, '', appDir, { p: fl.key + '.zip', size: fl.zip.size, sha: '', url: fl.zip.url }, null, progress, function (e1) {
+                    if (e1) return cb(e1);
+                    if (job.stop) return cb(err('stopped'));
+                    AppZip.extract(zp, dir, { entry: fl.entry, stop: function () { return job.stop; }, gap: gap, progress: progress }, function (e2, r) {
+                        if (e2) {
+                            // a broken zip is downloaded again next time
+                            if (e2.code === 'bad') { UsbFs.remove(zp, function () {}); rmdir(dir); }
+                            return cb(e2);
+                        }
+                        UsbFs.remove(zp, function () {});
+                        fl.files = r.files.map(function (f) { return { p: f.p, size: f.size, sha: '' }; });
+                        fl.unpacked = r.bytes;
+                        html = fl.files.filter(function (f) { return /\.html?$/i.test(f.p); }).map(function (f) { return { p: f.p, size: 0, local: true }; });
+                        pages();
+                    });
+                });
+            }
             // the pages last: the SDK <script> pointed at the copy saved here, scripts / styles from other sites saved too
             function pages() {
                 get(sdkUrl(), 'text', null, function (e, sdk) {
@@ -449,7 +515,8 @@ var AppUsb = (function () {
                             if (job.stop) return cb(err('stopped'));
                             if (k >= html.length) return cb(null);
                             var f = html[k++], up = new Array(f.p.split('/').length).join('../');
-                            get(rec(id).url + f.p + '?mypc_v=' + encodeURIComponent(rec(id).v || ''), 'text', null, function (e2, text) {
+                            (f.local ? function (cb2) { readAll(dir + '/' + safePath(f.p), function (e, u8) { cb2(e, e ? '' : dec(u8)); }); }
+                                     : function (cb2) { get(rec(id).url + f.p + '?mypc_v=' + encodeURIComponent(rec(id).v || ''), 'text', null, cb2); })(function (e2, text) {
                                 if (e2) return cb(e2);
                                 text = text.replace(SDK_RE, '$1' + up + SDK_DIR + '/mypc-sdk.js$2');
                                 var outside = [], re = /<(script|link)\b[^>]*>/gi, m, u0;
@@ -489,7 +556,7 @@ var AppUsb = (function () {
     // one file: already there (same size) = kept; the older copy has it (same git sha) = copied on the drive; else downloaded
     // (whole when small, else Range pieces appended, going on from what is already written)
     function saveFile(job, base, dir, f, old, progress, cb) {
-        var dest = dir + '/' + safePath(f.p), url = base + f.p.split('/').map(encodeURIComponent).join('/');
+        var dest = dir + '/' + safePath(f.p), url = f.url || base + f.p.split('/').map(encodeURIComponent).join('/');
         UsbFs.stat(dest, function (e, s) {
             if (e) return cb(e);
             if (s.exists && !s.dir && f.size >= 0 && s.size === f.size) { progress(f.size); return cb(null); }
