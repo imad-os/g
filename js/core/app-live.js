@@ -50,7 +50,7 @@ var AppLive = (function () {
             var m = null;
             if (!err) { try { m = JSON.parse(text); } catch (e) { m = null; } }
             var v = m && okVersion(m.version) ? m.version : '';
-            if (v) { load()[app.id] = { v: v, at: Date.now(), run: m.run === 'online' ? 'online' : '' }; save(); }
+            if (v) { load()[app.id] = { v: v, at: Date.now(), run: m.run === 'online' ? 'online' : '', zip: m.zip ? 1 : 0 }; save(); }
             cb(v);
         });
     }
@@ -118,5 +118,7 @@ var AppLive = (function () {
     // else the copy installed on the USB drive
     function runDefault(id) { var r = load()[id]; return r && r.run === 'online' ? 'online' : 'usb'; }
 
-    return { runDefault: runDefault, updMode: updMode, setUpdMode: setUpdMode, seen: seen, check: check, version: version, newer: newer, withLive: withLive, refresh: refresh };
+    // "zip": true in its mypc-app.json (installed from one zip of its GitHub release, js/core/app-usb.js): the start screen's green chip
+    function zip(id) { var r = load()[String(id || '').replace(/^app-/, '')]; return !!(r && r.zip); }
+    return { zip: zip, runDefault: runDefault, updMode: updMode, setUpdMode: setUpdMode, seen: seen, check: check, version: version, newer: newer, withLive: withLive, refresh: refresh };
 })();

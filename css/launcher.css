@@ -656,6 +656,7 @@ html.win-covers-app .game-frame-box { visibility: hidden; }
 .gl-ok .gl-ring:after { content: ""; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #0f2a14; border-width: 0 3px 3px 0; -webkit-transform: rotate(45deg); transform: rotate(45deg); }
 .gl-chip-run { color: #e6e6e6; background: rgba(255, 255, 255, 0.09); border-color: rgba(255, 255, 255, 0.18); }
 .gl-chip-new { color: #8fd8ff; background: rgba(76, 194, 255, 0.12); border-color: rgba(76, 194, 255, 0.35); }
+.gl-chip-zip { color: #7ee2a0; background: rgba(52, 199, 89, 0.13); border-color: rgba(52, 199, 89, 0.40); }
 .gl-chip-warn { color: #ffd479; background: rgba(255, 196, 61, 0.10); border-color: rgba(255, 196, 61, 0.32); }
 .gl-brand { position: absolute; left: 0; bottom: 56px; width: var(--sw); display: -webkit-box; display: -webkit-flex; display: flex; -webkit-box-pack: center; -webkit-justify-content: center; justify-content: center;
             -webkit-box-align: center; -webkit-align-items: center; align-items: center; font-size: 24px; color: #8a8a8a; }
