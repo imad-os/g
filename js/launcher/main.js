@@ -321,7 +321,7 @@ var App = (function () {
                 var live = null, store = null, left = 2;
                 AppLive.check(a, function (v) { live = v; if (--left === 0) both(); });
                 Cloud.fetchApp(a.id, function (err, fresh) { store = { err: err, fresh: fresh }; if (--left === 0) both(); });
-                // Opens from (owner 2026-11-28): the copy installed on the USB drive (MyPC/apps) by default, online when the app's
+                // Opens from (owner 2026-11-28): the copy installed on the USB drive (MyPC/Apps) by default, online when the app's
                 // mypc-app.json says "run": "online"; each person can change it in My PC's menu > App settings (key `run`)
                 var mode = 'usb';                                                // decided once its mypc-app.json answered (both())
                 function openNow(ver) {

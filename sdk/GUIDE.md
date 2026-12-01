@@ -163,7 +163,7 @@ still slow down a hidden page by itself. Standalone, outside My PC, the SDK does
 itself. Your app only sees `info.profile` and keeps progress with `MyPC.save` / `MyPC.load`, which are already per
 profile and backed up. **Never** build your own login, accounts, cloud saves, name entry for scores, Firebase or backend.
 
-Check `MyPC.apiLevel` before using a newer API (3 multiplayer, 4 pad, 7 bluetooth, 8 sensors, 9 gamepad, 10 net / ai / mic, 11 error reports, 12 notify / launch, 13 text, 14 drive, 15 no input while paused, 16 usb / copy, 17 video / back / keys / keyboard, 18 every button to the app: Back as `cancel`, `onInput` returns `false` = nothing to close, 19 `MyPC.buttons`, 22 `MyPC.bug`, 23 the USB copy (`MyPC.offline`), 24 `MyPC.stt` speech to text, 25 `MyPC.open` + `MyPC.usb.remove`, 26 `MyPC.open` over the app + `MyPC.init({ uses })`, 27 `MyPC.music`: MyMusic's playlists and radio stations played under your app) and hide the feature
+Check `MyPC.apiLevel` before using a newer API (3 multiplayer, 4 pad, 7 bluetooth, 8 sensors, 9 gamepad, 10 net / ai / mic, 11 error reports, 12 notify / launch, 13 text, 14 drive, 15 no input while paused, 16 usb / copy, 17 video / back / keys / keyboard, 18 every button to the app: Back as `cancel`, `onInput` returns `false` = nothing to close, 19 `MyPC.buttons`, 22 `MyPC.bug`, 23 the USB copy (`MyPC.offline`), 24 `MyPC.stt` speech to text, 25 `MyPC.open` + `MyPC.usb.remove`, 26 `MyPC.open` over the app + `MyPC.init({ uses })`, 27 `MyPC.music`: MyMusic's playlists and radio stations played under your app, 28 `MyPC.files`: your app's own folder on a USB drive) and hide the feature
 when it is missing.
 
 ### App config: `MyPC.app_config`
@@ -338,7 +338,7 @@ Rules for app authors:
 | `MyPC.report(error, data)` | an error you caught yourself: My PC saves it with the device, versions and time for the App Store Manager (section 15); `data` = a small JSON value |
 | `MyPC.bug(note, data, image)` | a bug the PLAYER reports (your own button, e.g. the controller's Capture button 17): a note, a log of what happened (JSON) and a screenshot (JPEG data URL); resolves with the report's id (API 22, section 15b) |
 | `MyPC.isDown(action)` | `true` while an action is held (read it in your fixed-step update) |
-| `MyPC.save(key, value)` | save JSON data (per My PC profile; 64 KB per app in total) |
+| `MyPC.save(key, value)` | save JSON data (per My PC profile; **64 KB per app in total**: a save that would go past it is dropped. More than that MUST go on the USB drive with `MyPC.files`, section 26) |
 | `MyPC.load(key, default)` | read saved data (synchronous; available from `onInit`) |
 | `MyPC.submitScore(score, {player, players})` | at game over: if it makes the top 10, My PC saves it by itself under the name of the active profile (no typing) |
 | `MyPC.announce(text)` | read text aloud with the TV's Voice Guide (game over, level names, menus) |
@@ -609,7 +609,7 @@ Voice Guide announcements.
 2. Push, and wait until GitHub Pages has published it (repository → Actions: green tick).
 3. That's it for a new version: right before an app opens, My PC also reads your site's own `mypc-app.json`
    (a few hundred bytes, no Firebase) and opens the higher of its `version` and the store's (since 2026-11-28).
-   On a TV with a USB drive, My PC **installs** the app in `MyPC/apps` and opens it from there (no download at each
+   On a TV with a USB drive, My PC **installs** the app in `MyPC/Apps` and opens it from there (no download at each
    start, works offline); a new version shows "Update available" (Update = progress bar, "Installed", then it opens).
    An app that must run from its web address (a service worker, Google sign-in pages, streaming through `MyPC.drive.stream`)
    adds `"run": "online"` to `mypc-app.json`: it then always opens online (the USB copy is only its offline backup).
@@ -636,7 +636,7 @@ the World records.
 - [ ] no `keydown` listeners of your own (Esc and the remote's Back reach you as `cancel`); `onInput` returns `false` for `cancel` on your first screen
 - [ ] fills the window at any 16:9 size, readable text, obvious focus
 - [ ] runs on Chromium 108 (Tizen 8, 2024 TVs): no CSS nesting, nothing newer than Chrome 108; no allocation in the game loop
-- [ ] saves through `MyPC.save/load`; scores through `MyPC.submitScore` (games with points)
+- [ ] saves through `MyPC.save/load` (64 KB per app in total); anything bigger goes in the app's own USB folder with `MyPC.files` (section 26); scores through `MyPC.submitScore` (games with points)
 - [ ] playable on a phone with the touch pad (or with your own touch UI and `"touch": false`): no second pad of your own
 - [ ] multiplayer uses `MyPC.multiplayer`: no own lobby, no backend, no Firebase keys (hide the feature when `MyPC.multiplayer.supported` is false; handle `cancelled` quietly)
 - [ ] any owner-changeable setting comes from `MyPC.app_config` (with defaults in code), not hard-coded
@@ -1552,7 +1552,7 @@ subs speed state), `kb { rid, value, kind, label, placeholder, ok, max }`, `back
 ## 22. Works without internet: the copy on a USB drive (API level 23, TV only)
 
 When a USB drive is plugged into the TV, My PC saves every App Store app or game the player opens on it
-(`<drive>/MyPC/apps/<id>/`) and saves it again when you publish a new version. **The saved copy opens only when the
+(`<drive>/MyPC/Apps/<id>/`; before My PC build 206 it was `MyPC/apps`, older copies are moved there by themselves) and saves it again when you publish a new version. **The saved copy opens only when the
 internet does not work** (the store and your own site do not answer right then); online, your site always opens, as before.
 Nothing to do for most apps; follow these rules so the copy works:
 
@@ -1759,3 +1759,74 @@ Protocol (for reference): app -> My PC `music { rid, op, args }` with `op` = `st
 `prev` | `stop` | `seek { pos }` | `seekBy { by }` | `shuffle { on }` | `repeat { mode }` | `watch` | `unwatch`; My PC -> app
 `music { rid, result | error }` and, after `watch`, `music { rid: 0, ev: 'state', state, why }`; `init` carries `bridges.music: 1`.
 My PC side: `js/core/music-api.js` (`MusicApi`), `js/launcher/bridges.js`, the player `js/core/music.js`, the stations `js/core/radio.js`.
+
+## 26. Your app's own folder on a USB drive: `MyPC.files` (API level 28, TV only)
+
+Every app and game gets **its own folder on the USB drive** plugged into the TV, to keep anything it wants there: saves,
+levels the player made, downloaded pictures, recordings, logs.
+
+**Saving more than `MyPC.save` allows:** `MyPC.save` holds **64 KB per app in total** (all keys together, JSON; a save that
+would go past it is dropped). An app that needs to keep more data MUST keep it on the USB drive through My PC with
+`MyPC.files`, never in `localStorage` / IndexedDB of its own (empty in the USB copy and lost with a reinstall) and never by
+reading or writing the drive another way. Keep the small things that must follow the player (progress, settings) in
+`MyPC.save` (backed up to the cloud) and put the big ones here.
+
+My PC keeps the drive tidy like this:
+
+```
+<USB drive>/MyPC/
+    Apps/<app id>/     your app's code (the copy saved for when the internet fails, section 22): My PC writes it, not you
+    Data/<app id>/     your app's data: yours to read, write, list and delete
+```
+
+**Your app sees `Data/<app id>` as `/` and nothing else.** It never learns the drive or the real path, and it cannot name
+anything outside its folder: `/saves/slot1.json`, `saves/slot1.json` and `/saves//slot1.json` are the same file inside it.
+The app id is your store id (`mypc-app.json` `id`), so the folder stays the same across versions; updating or removing the
+app's saved copy never touches it. No permission prompt: the folder is your app's own (other apps cannot reach it through
+`MyPC.files`; the player can still see it in a file browser with `MyPC.usb`, like any file on the drive).
+
+```js
+if (MyPC.apiLevel >= 28 && MyPC.info().bridges.files && await MyPC.files.available()) {
+    await MyPC.files.writeJson('/saves/slot1.json', { level: 3, coins: 120 });
+    const save = await MyPC.files.readJson('/saves/slot1.json', null);      // null when there is no such file
+    await MyPC.files.append('/log.txt', 'Level 3 done\n');
+    const items = await MyPC.files.list('/');      // [{ name: 'saves', path: '/saves', dir: true, size: 0 }, { name: 'log.txt', ... }]
+    await MyPC.files.remove('/saves');             // a file, or a folder with everything in it
+}
+```
+
+| Call | Gives |
+|---|---|
+| `available()` | `true` when a USB drive is there to use (never throws) |
+| `info()` | `{ drive, free, total }`: the drive's name ("USB A1") and its room in bytes (0 = the TV did not say) |
+| `list(path = '/')` | `[{ name, path, dir, size }]`, folders first; a folder that does not exist yet lists empty at `/`, `not-found` elsewhere |
+| `stat(path)` / `exists(path)` | `{ exists, dir, size, path }` / `true` or `false` |
+| `read(path, start, end)` | an `ArrayBuffer`: the whole file, or the bytes `start` to `end` (included) |
+| `readText(path)` / `readJson(path, fallback)` | UTF-8 text / parsed JSON (`fallback` when the file is not there) |
+| `write(path, data)` | `{ name, path, dir: false, size }`; `data` = text, `ArrayBuffer`, typed array or `Blob`; replaces the file |
+| `append(path, data)` | adds to the end (a new file when there is none) |
+| `writeText(path, text)` / `writeJson(path, value)` | the same, for text / JSON |
+| `createFolder(path)` | `{ name, path, dir: true }`, with any missing folder above it |
+| `remove(path)` | `true`; a file, or a folder with everything in it. `/` itself cannot be removed: remove what is in it |
+
+Rules:
+
+- **Paths** always start from your folder; the paths you get back start with `/`. Missing folders are made when you write.
+- **Refused with `bad-request`:** `..` anywhere (even `/a/../b`), names starting with a dot, names a USB drive does not accept
+  (`\ : * ? " < > |`, control characters, a dot or space at the end, `CON` / `NUL`...), more than 32 levels.
+  Name files the way a USB drive (FAT32 / exFAT) accepts them; names are not case sensitive on most drives.
+- **Size:** 16 MB at most per `read` / `write` call: write a big file with `write` then `append` pieces, read it by range.
+  FAT32 drives hold files up to 4 GB (`too-big`).
+- **Errors** (`e.code`): `nousb` (no drive plugged in: tell the player, keep your saves in `MyPC.save` meanwhile),
+  `unsupported` (not on a TV, standalone, or My PC older than API 28), `not-found`, `exists` (a file is where a folder should be,
+  or the other way), `too-big`, `full`, `perm` (an older TV package), `io`. Messages never contain the real path.
+- **The drive can be pulled out** at any time: a call then fails with `nousb` / `not-found`. Write small files whole, keep
+  what must never be lost in `MyPC.save` (backed up to the cloud); `MyPC.files` is for what is big or belongs on the drive.
+- With two drives plugged in, My PC uses the one that already has your `Data` folder, else the one with your app's copy, else
+  the one with the most room.
+- Works the same online and in the USB copy (`MyPC.offline`).
+
+Protocol (for reference): app -> My PC `files { rid, op, args }` with `op` = `info` | `list { path }` | `stat { path }` |
+`read { path, start, end }` | `write { path, data: ArrayBuffer, append }` | `mkdir { path }` | `remove { path }`; My PC -> app
+`files { rid, result | error }` (`read` answers `{ buf, size }`); `init` carries `bridges.files: 1`. My PC side:
+`js/core/app-data.js` (`AppData`), `js/launcher/bridges.js`, the drive `js/core/usb-fs.js`.

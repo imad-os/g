@@ -404,6 +404,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'files') { await appFilesTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'musicapi') { await musicApiTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'open') { await openTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'copy') { await copyTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4483,6 +4484,7 @@ async function main() {
     await openTests(browser, base);
     await musicApiTests(browser, base);
     await appUsbTests(browser, base);
+    await appFilesTests(browser, base);
     await sttTests(browser, base);
     await drivePhoneTests(browser, base);
     await calendarTests(browser, base);
@@ -7397,7 +7399,7 @@ async function padTests(browser, base) {
 }
 
 // 54. Installed apps saved on a USB drive for when the internet fails (js/core/app-usb.js, owner request 2026-11-19): the app's folder
-// MyPC/apps/<id> is made first, the copy goes in a folder of its version and is used only once complete; ONLINE ALWAYS WINS (also when
+// MyPC/Apps/<id> is made first (copies in the older MyPC/apps are moved over), the copy goes in a folder of its version and is used only once complete; ONLINE ALWAYS WINS (also when
 // only the store is down); no internet = the USB copy, its fetch() served from the drive (SDK API 23); a new version replaces the old
 // copy (unchanged files copied on the drive, not downloaded again). MYPC_ONLY=appusb runs only these; MYPC_SHOTS=<folder> saves screenshots.
 async function appUsbTests(browser, base) {
@@ -7494,13 +7496,13 @@ MyPC.init({ onInit() {
     await page.evaluate(() => AppUsb.now());
     await waitSaved('1.0.0');
     const u1 = await page.evaluate((D) => {
-        const t = window.__usb.tree, A = D + '/MyPC/apps/quest', saved = JSON.parse(window.__usb.text(A + '/saved.json') || '{}'), dir = A + '/' + saved.key;
+        const t = window.__usb.tree, A = D + '/MyPC/Apps/quest', saved = JSON.parse(window.__usb.text(A + '/saved.json') || '{}'), dir = A + '/' + saved.key;
         return { mk0: (window.__mk || [])[0], saved, dirs: Object.keys(t).filter((k) => k.indexOf(A + '/') === 0 && t[k] === true && k.split('/').length === 8),
                  files: Object.keys(t).filter((k) => k.indexOf(dir + '/') === 0 && t[k] !== true).map((k) => k.slice(dir.length + 1)).sort(),
                  html: window.__usb.text(dir + '/index.html'), big: window.__usb.sum(dir + '/data/big.bin'), sdk: (window.__usb.text(dir + '/__mypc/mypc-sdk.js') || '').length };
     }, D);
     const bigGets = siteGets.filter((g) => /^data\/big\.bin bytes=/.test(g));
-    check(u1.mk0 === D + '/MyPC/apps/quest', 'the app\'s folder MyPC/apps/quest is made first ' + u1.mk0);
+    check(u1.mk0 === D + '/MyPC/Apps/quest', 'the app\'s folder MyPC/Apps/quest is made first ' + u1.mk0);
     check(u1.saved.v === '1.0.0' && /^v1\.0\.0-aaaaaaa$/.test(u1.saved.key) && u1.saved.entry === 'index.html' && u1.dirs.length === 1,
         'saved.json points at the copy in its own version folder ' + JSON.stringify([u1.saved.key, u1.saved.v, u1.dirs]));
     check(JSON.stringify(u1.files) === JSON.stringify(['__mypc/mypc-sdk.js', 'data/big.bin', 'data/level.json', 'game.js', 'icon.svg', 'index.html', 'mypc-app.json']),
@@ -7575,10 +7577,10 @@ MyPC.init({ onInit() {
     f = appFrame(); txt = f ? await f.evaluate(() => document.getElementById('d').textContent).catch(() => '') : '';
     check(/online · v1\.1\.0/.test(txt), 'then the new version 1.1.0 opens ' + txt);
     const u2 = await page.evaluate((D) => {
-        const t = window.__usb.tree, A = D + '/MyPC/apps/quest', saved = JSON.parse(window.__usb.text(A + '/saved.json') || '{}');
+        const t = window.__usb.tree, A = D + '/MyPC/Apps/quest', saved = JSON.parse(window.__usb.text(A + '/saved.json') || '{}');
         return { saved, dirs: Object.keys(t).filter((k) => k.indexOf(A + '/') === 0 && t[k] === true && k.split('/').length === 8).sort(), js: window.__usb.text(A + '/' + saved.key + '/game.js'), copies: window.__usb.copies || 0 };
     }, D);
-    check(u2.saved.v === '1.1.0' && u2.saved.key === 'v1.1.0-bbbbbbb' && u2.saved.prev === 'v1.0.0-aaaaaaa' && JSON.stringify(u2.dirs) === JSON.stringify([D + '/MyPC/apps/quest/v1.0.0-aaaaaaa', D + '/MyPC/apps/quest/v1.1.0-bbbbbbb']) && /1\.1\.0/.test(u2.js),
+    check(u2.saved.v === '1.1.0' && u2.saved.key === 'v1.1.0-bbbbbbb' && u2.saved.prev === 'v1.0.0-aaaaaaa' && JSON.stringify(u2.dirs) === JSON.stringify([D + '/MyPC/Apps/quest/v1.0.0-aaaaaaa', D + '/MyPC/Apps/quest/v1.1.0-bbbbbbb']) && /1\.1\.0/.test(u2.js),
         'the new version is installed in its own folder, saved.json switched to it, the version before kept for a rollback ' + JSON.stringify([u2.saved.key, u2.saved.prev, u2.dirs]));
     check(!siteGets.some((g) => /^data\/big\.bin bytes/.test(g)) && u2.copies >= 1, 'the unchanged 5 MB file is copied on the drive, not downloaded again ' + JSON.stringify([siteGets.filter((g) => /big/.test(g)), u2.copies]));
 
@@ -7598,7 +7600,7 @@ MyPC.init({ onInit() {
     await page.evaluate(() => document.getElementById('dialog-yes').click());
     await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 90000 }).catch(() => {});
     f = appFrame(); txt = f ? await f.evaluate(() => document.getElementById('d').textContent).catch(() => '') : '';
-    const u3 = await page.evaluate((D) => { const A = D + '/MyPC/apps/quest', s = JSON.parse(window.__usb.text(A + '/saved.json') || '{}'); return { v: s.v, prev: s.prev, dirs: Object.keys(window.__usb.tree).filter((k) => k.indexOf(A + '/') === 0 && window.__usb.tree[k] === true && k.split('/').length === 8).sort() }; }, D);
+    const u3 = await page.evaluate((D) => { const A = D + '/MyPC/Apps/quest', s = JSON.parse(window.__usb.text(A + '/saved.json') || '{}'); return { v: s.v, prev: s.prev, dirs: Object.keys(window.__usb.tree).filter((k) => k.indexOf(A + '/') === 0 && window.__usb.tree[k] === true && k.split('/').length === 8).sort() }; }, D);
     check(/USB copy · v1\.2\.0/.test(txt) && u3.v === '1.2.0' && u3.prev === 'v1.1.0-bbbbbbb' && u3.dirs.length === 2,
         'installed mode: Update installs 1.2.0 and it opens from the drive; 1.1.0 kept, 1.0.0 removed ' + JSON.stringify([txt, u3]));
     await page.evaluate(() => GameHost.setAppPref('app-quest', 'run', null));
@@ -7634,6 +7636,24 @@ MyPC.init({ onInit() {
     o = await open();
     check(/USB copy · v1\.2\.0/.test(o.txt), 'after "Opens from: USB" is picked again the drive is tried again ' + o.txt);
     await page.evaluate(() => GameHost.setAppPref('app-quest', 'run', null));
+
+    // --- MyPC/apps (before build 206) -> MyPC/Apps (owner request 2026-12-01): a drive with the copy in the old folder still opens
+    //     it, and the folder is moved over. First a drive that has both folders (case-sensitive), then the usual one (apps only)
+    const moveTo = async (both) => page.evaluate(({ D, both }) => {
+        const t = window.__usb.tree, A = D + '/MyPC/Apps', O = D + '/MyPC/apps';
+        Object.keys(t).forEach((k) => { if (k === A || k.indexOf(A + '/') === 0) { t[O + k.slice(A.length)] = t[k]; delete t[k]; } });
+        if (both) t[A] = true;
+    }, { D, both });
+    const where = () => page.evaluate((D) => { const t = window.__usb.tree; return { apps: Object.keys(t).filter((k) => k.indexOf(D + '/MyPC/apps') === 0).length, Apps: !!window.__usb.text(D + '/MyPC/Apps/quest/saved.json'), renames: window.__usb.renames || 0, moves: window.__usb.moves || 0 }; }, D);
+    siteDown = true; db.down = true;
+    for (const both of [true, false]) {
+        await moveTo(both);
+        o = await open();
+        const w = await where();
+        check(/USB copy · v1\.2\.0/.test(o.txt) && w.apps === 0 && w.Apps && (both ? w.moves >= 1 : w.renames >= 2),
+            'a copy saved in the old MyPC/apps folder still opens and is moved to MyPC/Apps (' + (both ? 'both folders there: moved in' : 'renamed') + ') ' + JSON.stringify([o.txt, w]));
+    }
+    await shot('7-moved-to-Apps');
 
     // --- Control Panel > System: the switch and what is saved
     siteDown = false; db.down = false;
@@ -7805,6 +7825,9 @@ const USB_MOCK = (D) => {
         deleteFile: (p, ok, err) => setTimeout(() => { if (tree[p] && tree[p] !== true) { delete tree[p]; ok(); } else err(fsErr('NotFoundError')); }, 2),
         deleteDirectory: (p, rec, ok, err) => setTimeout(() => { if (tree[p] !== true || !live(p)) return err(fsErr('NotFoundError')); Object.keys(tree).forEach((k) => { if (k === p || k.indexOf(p + '/') === 0) delete tree[k]; }); ok(); }, 2),
         copyFile: (a, b, over, ok, err) => setTimeout(() => { if (!tree[a] || tree[a] === true || !live(a)) return err(fsErr('NotFoundError')); U.put(b, tree[a].slice()); U.copies = (U.copies || 0) + 1; ok(); }, 2),
+        // Tizen 5.0: a new name in the same folder; a folder moved INTO another folder (its name kept). This drive tells apps from Apps.
+        rename: (p, n, ok, err) => setTimeout(() => { const q = p.slice(0, p.lastIndexOf('/') + 1) + n; if (!(p in tree) || (q in tree) || !live(p)) return err(fsErr(!(p in tree) ? 'NotFoundError' : 'IOError')); Object.keys(tree).forEach((k) => { if (k === p || k.indexOf(p + '/') === 0) { tree[q + k.slice(p.length)] = tree[k]; delete tree[k]; } }); U.renames = (U.renames || 0) + 1; ok(); }, 2),
+        moveDirectory: (p, d, over, ok, err) => setTimeout(() => { const q = d + p.slice(p.lastIndexOf('/')); if (tree[p] !== true || tree[d] !== true || (q in tree)) return err(fsErr('IOError')); Object.keys(tree).forEach((k) => { if (k === p || k.indexOf(p + '/') === 0) { tree[q + k.slice(p.length)] = tree[k]; delete tree[k]; } }); U.moves = (U.moves || 0) + 1; ok(); }, 2),
         openFile: (p, mode) => {
             wait();
             if (!live(p)) throw fsErr('NotFoundError');
@@ -9512,6 +9535,83 @@ MyPC.init({
 // playlists, the favourite radio stations, play them, never load any UI, JSON only; the game has its own controls").
 // An installed game lists MyMusic's playlists and favourite stations, plays a playlist / a folder playlist / a station on the
 // player that plays under games (the TV's AVPlay here, faked), pauses, skips, seeks, gets changes; no MyMusic window opens.
+// 59. MyPC.files (API 28, owner request 2026-12-01): each app's own folder MyPC/Data/<id> on the USB drive, seen by the app as "/";
+// read / write / append / list / delete inside it only, ".." and the rest refused, the real path never shown. MYPC_ONLY=files.
+async function appFilesTests(browser, base) {
+    console.log('59. MyPC.files: the app\'s own folder MyPC/Data/<id> on a USB drive, seen as "/", nothing outside it');
+    const D = '/opt/media/USBDriveA1', APP = 'https://notes.example.test/';
+    const APP_HTML = `<!doctype html><meta charset=utf-8><title>Notes</title><body style="background:#222;color:#fff">
+<script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; } });</script>`;
+    const db = { apps: { notes2: { id: 'notes2', name: 'Notes Two', url: APP, entry: APP + 'index.html', icon: '', type: 'app', version: '1.0.0', enabled: true, order: 1, config: {} } } };
+    const page = await newPage(browser, base, db);
+    const ctx = page.context();
+    await ctx.route('https://usb-seed.test/seed', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ [D + '/MyPC']: true, [D + '/MyPC/Data']: true, [D + '/MyPC/Data/other']: true, [D + '/MyPC/Data/other/secret.txt']: btoa('other app'), [D + '/MyPC/Apps']: true, [D + '/MyPC/Apps/notes2']: true, [D + '/MyPC/Apps/notes2/saved.json']: btoa('{}') }) }));
+    await ctx.addInitScript(USB_MOCK, D);
+    await page.addInitScript((a) => { if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: 'notes2', at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, db.apps.notes2);
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    await ctx.route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', body: APP_HTML }));
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('#desk-icons .dicon');
+    await page.waitForFunction(() => Desktop.games().some((x) => x.id === 'app-notes2'), null, { timeout: 10000 });
+    await Promise.all([page.waitForURL(/play=app-notes2/), page.evaluate(() => Desktop.play(Desktop.games().find((x) => x.id === 'app-notes2')))]);
+    await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 15000 });
+    const app = page.frames().find((x) => x.url().indexOf(APP) === 0);
+    await app.waitForFunction(() => window.__ok === 1 && MyPC.info() && MyPC.info().bridges);
+
+    const r1 = await app.evaluate(async () => {
+        const F = MyPC.files, code = (p) => p.then(() => 'ok', (e) => e.code + ': ' + e.message);
+        const out = { api: MyPC.apiLevel, br: MyPC.info().bridges.files, av: await F.available(), info: await F.info(), empty: await F.list() };
+        out.w1 = await F.writeJson('/saves/slot1.json', { level: 3, name: 'Forest' });
+        out.r1 = await F.readJson('saves/slot1.json');                    // the same file, written without the leading /
+        out.r2 = await F.readJson('./saves/../saves/slot1.json').then(() => 'ok', (e) => e.code);
+        await F.writeText('log.txt', 'one\n');
+        await F.append('/log.txt', 'two\n');
+        out.log = await F.readText('/log.txt');
+        const big = new Uint8Array(3 * 1024 * 1024 + 5); for (let i = 0; i < big.length; i++) big[i] = (i * 7) & 255;
+        out.wb = await F.write('/data/big.bin', big);
+        const part = new Uint8Array(await F.read('/data/big.bin', 1000, 1009));
+        out.part = Array.from(part).join(',') === Array.from(big.subarray(1000, 1010)).join(',');
+        out.all = (await F.read('/data/big.bin')).byteLength;
+        out.mk = await F.createFolder('/pictures/2026');
+        out.root = await F.list('/');
+        out.sub = await F.list('/saves');
+        out.st = [await F.stat('/'), await F.stat('/log.txt'), await F.stat('/nope.txt')];
+        out.exists = [await F.exists('/saves/slot1.json'), await F.exists('/saves/none.json')];
+        out.missing = await code(F.readText('/saves/none.json'));
+        out.def = await F.readJson('/saves/none.json', { level: 1 });
+        // nothing outside the app's folder: "..", absolute tricks, backslashes, hidden names, names a USB drive refuses
+        out.bad = await Promise.all(['../other/secret.txt', '/saves/../../other/secret.txt', '..\\other\\secret.txt', '/../../../Apps/notes2/saved.json', '/.hidden', 'a:b.txt', '/x/\u0000y']
+            .map((p) => F.readText(p).then(() => 'READ', (e) => e.code)));
+        out.badW = await code(F.writeText('../../escape.txt', 'x'));
+        out.badRm = await code(F.remove('../other'));
+        out.rmRoot = await code(F.remove('/'));
+        out.rm = await F.remove('/saves');
+        out.after = (await F.list('/')).map((x) => x.name);
+        out.texts = JSON.stringify(out);
+        return out;
+    });
+    const tree = await page.evaluate((D) => { const t = window.__usb.tree; return { keys: Object.keys(t).filter((k) => k.indexOf(D + '/MyPC/Data/') === 0).sort(), log: window.__usb.text(D + '/MyPC/Data/notes2/log.txt'), secret: window.__usb.text(D + '/MyPC/Data/other/secret.txt'), escape: Object.keys(t).filter((k) => /escape/.test(k)) }; }, D);
+    check(r1.api === 28 && r1.br === 1 && r1.av === true && r1.info.drive && !/opt\/media/.test(JSON.stringify(r1.info)) && Array.isArray(r1.empty) && !r1.empty.length,
+        'API 28: MyPC.files is there on the TV with a USB drive; a folder not made yet lists empty; info() names the drive, not its path ' + JSON.stringify([r1.api, r1.br, r1.av, r1.info, r1.empty]));
+    check(r1.w1.path === '/saves/slot1.json' && r1.r1.level === 3 && r1.r1.name === 'Forest' && r1.r2 === 'bad-request' && tree.keys.indexOf(D + '/MyPC/Data/notes2/data/big.bin') >= 0,
+        'writeJson / readJson: the app writes "/saves/slot1.json", it is in MyPC/Data/notes2/saves on the drive; "saves/slot1.json" is the same file; any ".." is refused ' + JSON.stringify([r1.w1, r1.r1, r1.r2]));
+    check(r1.log === 'one\ntwo\n' && tree.log === 'one\ntwo\n' && r1.wb.size === 3 * 1024 * 1024 + 5 && r1.part && r1.all === 3 * 1024 * 1024 + 5,
+        'writeText + append, a 3 MB binary file written and read back whole and by range ' + JSON.stringify([r1.log, r1.wb, r1.part, r1.all]));
+    check(JSON.stringify(r1.root.map((x) => [x.name, x.path, x.dir])) === JSON.stringify([['data', '/data', true], ['pictures', '/pictures', true], ['saves', '/saves', true], ['log.txt', '/log.txt', false]])
+        && r1.sub.length === 1 && r1.sub[0].path === '/saves/slot1.json' && r1.mk.path === '/pictures/2026' && r1.st[0].dir && r1.st[1].size === 8 && r1.st[2].exists === false && r1.exists.join() === 'true,false',
+        'list("/") shows the app\'s folder as the root (paths from "/"), createFolder makes missing parents, stat / exists ' + JSON.stringify([r1.root, r1.sub, r1.st]));
+    check(/^not-found/.test(r1.missing) && r1.def.level === 1, 'a missing file is "not-found"; readJson(path, fallback) gives the fallback ' + r1.missing);
+    check(r1.bad.every((c) => c === 'bad-request') && /^bad-request/.test(r1.badW) && /^bad-request/.test(r1.badRm) && /^bad-request/.test(r1.rmRoot) && tree.secret === 'other app' && !tree.escape.length,
+        'nothing outside the folder: "..", backslashes, hidden and refused names are "bad-request"; the root itself cannot be removed; the other app\'s file is untouched ' + JSON.stringify([r1.bad, r1.badW, r1.badRm, r1.rmRoot]));
+    check(r1.rm === true && r1.after.join() === 'data,pictures,log.txt' && !/opt\/media|USBDrive/.test(r1.texts), 'remove("/saves") deletes the folder with its file; no answer carries the real path on the drive ' + JSON.stringify(r1.after));
+    // the drive pulled out: "nousb"
+    await page.evaluate(() => { window.__usb.mounted = false; AppData.forget(); });
+    const r2 = await app.evaluate(async () => ({ av: await MyPC.files.available(), code: await MyPC.files.list('/').then(() => 'ok', (e) => e.code) }));
+    check(r2.av === false && r2.code === 'nousb', 'no USB drive: available() is false and calls fail with "nousb" ' + JSON.stringify(r2));
+    await page.context().close();
+}
+
 // MYPC_ONLY=musicapi runs only these.
 async function musicApiTests(browser, base) {
     console.log('58. MyPC.music: playlists + favourite stations as JSON, play / pause / next / prev / seek / shuffle / repeat from a game, changes pushed, no MyMusic screen');

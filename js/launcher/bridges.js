@@ -6,6 +6,7 @@
  *   'drive' MyPC.drive Google Drive of the profile (js/core/gdrive.js): one sign-in in Control Panel > Google Drive,
  *                      apps never see a token. Allowed once per app and per profile (profile key drive_apps).
  *   'usb'  MyPC.usb    the USB drives of the TV (js/core/usb-fs.js): drives, list, new folder, read, delete (API 25). Allowed once per app (arc_dev_perm).
+ *   'files' MyPC.files the app's own data folder MyPC/Data/<id> on a USB drive, seen as "/" (js/core/app-data.js, API 28). No prompt.
  *   'open' MyPC.open   a picture / video / song of Drive or USB opens in MyPhotos / MyVideos / MyMusic (js/launcher/app-open.js, API 25)
  *   'music' MyPC.music MyMusic's playlists, favourite stations and its player, JSON only, no screen (js/core/music-api.js, API 27).
  *                      No question asked: it is the profile's own music, played by the player that already plays under games.
@@ -301,6 +302,14 @@ var Bridges = (function () {
                 });
             });
         }
+        /* ----- MyPC.files (API 28): the app's own folder MyPC/Data/<id> on a USB drive, seen by the app as "/" ----- */
+        function filesRun(d) {
+            var a = d.args && typeof d.args === 'object' ? d.args : {};
+            function reply(e, r) { send('files', e ? { rid: d.rid, error: dErr(e) } : { rid: d.rid, result: r === undefined ? null : r }); }
+            if (typeof AppData === 'undefined') return reply({ code: 'unsupported', message: 'This My PC is too old. Update My PC (Control Panel > Update).' });
+            if (!alive()) return reply({ code: 'not-running', message: 'The app is not running.' });
+            AppData.run(sid(ctx.appId), String(d.op || ''), a, function (e, r) { if (!ctx.dead) reply(e, r); });
+        }
         function copyRun(d) {
             var a = d.args && typeof d.args === 'object' ? d.args : {}, app = sid(ctx.appId);
             function reply(e, r) { send('copy', e ? { rid: d.rid, error: dErr(e) } : { rid: d.rid, result: r === undefined ? null : r }); }
@@ -407,10 +416,11 @@ var Bridges = (function () {
 
         return {
             handle: function (type, d) {
-                if (type !== 'net' && type !== 'ai' && type !== 'mic' && type !== 'drive' && type !== 'usb' && type !== 'copy' && type !== 'stt' && type !== 'open' && type !== 'music') return false;
+                if (type !== 'net' && type !== 'ai' && type !== 'mic' && type !== 'drive' && type !== 'usb' && type !== 'copy' && type !== 'stt' && type !== 'open' && type !== 'music' && type !== 'files') return false;
                 if (!d || typeof d !== 'object' || typeof d.rid !== 'number') return true;
                 if (type === 'open') return openRun(d), true;
                 if (type === 'music') return musicRun(d), true;
+                if (type === 'files') return filesRun(d), true;
                 if (type === 'net') net(d); else if (type === 'ai') aiRun(d); else if (type === 'drive') driveRun(d); else if (type === 'usb') usbRun(d); else if (type === 'copy') copyRun(d); else if (type === 'stt') sttRun(d); else micRun(d);
                 return true;
             },

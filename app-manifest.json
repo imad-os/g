@@ -1,5 +1,5 @@
 {
-  "build": 205,
+  "build": 206,
   "version": "3.0.0",
   "shell": 1,
   "css": [
@@ -45,6 +45,7 @@
     "js/core/boot-cache.js",
     "js/core/copy-jobs.js",
     "js/core/app-usb.js",
+    "js/core/app-data.js",
     "js/core/usb-page.js",
     "js/core/app-live.js",
     "js/core/music.js",

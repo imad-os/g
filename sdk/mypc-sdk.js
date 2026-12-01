@@ -41,7 +41,7 @@
 var MyPC = (function () {
     'use strict';
 
-    var VERSION = 1, API = 27, HELLO_WAIT = 1200;
+    var VERSION = 1, API = 28, HELLO_WAIT = 1200;
     var handlers = {}, info = null, data = {}, started = false, destroyed = false, isReady = false;
     var hosted = false, hostWin = null, hostOrigin = '*', helloTimer = 0;
     var down = {};                       // action -> number of keys / buttons holding it
@@ -344,6 +344,7 @@ var MyPC = (function () {
             case 'text': text._message(d); break;
             case 'drive': drive._message(d); break;
             case 'usb': usb._message(d); break;
+            case 'files': files._message(d); break;
             case 'copy': copy._message(d); break;
             case 'open': openApp._message(d); break;
             case 'music': music._message(d); break;
@@ -2298,7 +2299,7 @@ var MyPC = (function () {
     function shellOnly(type, ch, op, args) {
         var p = bridgeReady().then(function () {
             if (!viaShell()) throw bridgeError({ code: 'unsupported', message: 'USB drives and copies need My PC on a TV.' });
-            if (!info.bridges || !info.bridges[type]) throw bridgeError({ code: 'unsupported', message: info.bridges && info.bridges.drive ? 'This device has no USB drives (only a TV has them).' : 'This My PC is too old. Update My PC (Control Panel > Update).' });
+            if (!info.bridges || !info.bridges[type]) throw bridgeError({ code: 'unsupported', message: info.bridges && info.bridges.drive && !(type === 'files' && info.bridges.usb) ? 'This device has no USB drives (only a TV has them).' : 'This My PC is too old. Update My PC (Control Panel > Update).' });
             return ch.call(op, { args: args || {} });
         });
         p.abort = function () {};
@@ -2317,6 +2318,51 @@ var MyPC = (function () {
             _message: ch._message
         };
     })();
+    /* MyPC.files (API 28, on the TV): the app's OWN folder on a USB drive, <drive>/MyPC/Data/<app id>/, seen as "/".
+     * Every path is inside it ("saves/a.json" = "/saves/a.json"); "..", names starting with a dot and names a USB drive refuses
+     * are 'bad-request'. No permission prompt (the folder is the app's own). Errors: nousb (no drive plugged in), unsupported
+     * (not a TV / standalone), not-found, exists, too-big (16 MB per read / write call), full, perm, io.
+     *   files.available() -> true | false                   files.info() -> { drive, free, total }
+     *   files.list(path = '/') -> [{ name, path, dir, size }]  files.stat(path) -> { exists, dir, size, path }   files.exists(path)
+     *   files.read(path, start, end) -> ArrayBuffer         files.readText(path)        files.readJson(path, fallback)
+     *   files.write(path, data) -> { name, path, size }      data: text, ArrayBuffer, typed array or Blob
+     *   files.append(path, data)    files.writeText(path, text)    files.writeJson(path, value)
+     *   files.createFolder(path) -> { name, path, dir }      files.remove(path) -> true (a file, or a folder with everything)
+     * Full reference: sdk/GUIDE.md, "The app's own folder on a USB drive". */
+    var files = (function () {
+        var ch = channel('files');
+        function call(op, args) { return shellOnly('files', ch, op, args); }
+        function bytes(data) {
+            if (typeof Blob !== 'undefined' && data instanceof Blob) return data.arrayBuffer();
+            if (typeof data === 'string') return Promise.resolve(new TextEncoder().encode(data).buffer);
+            if (data instanceof ArrayBuffer) return Promise.resolve(data);
+            if (data && data.buffer instanceof ArrayBuffer) return Promise.resolve(data.buffer.slice(data.byteOffset || 0, (data.byteOffset || 0) + data.byteLength));
+            return Promise.reject(bridgeError({ code: 'bad-request', message: 'Give text, an ArrayBuffer, a typed array or a Blob.' }));
+        }
+        function put(path, data, append) { return bytes(data).then(function (buf) { return call('write', { path: path, data: buf, append: !!append }); }); }
+        function read(path, start, end) { return call('read', { path: path, start: start, end: end }).then(function (r) { return r.buf; }); }
+        function readText(path) { return read(path).then(function (b) { return new TextDecoder('utf-8').decode(b); }); }
+        return {
+            available: function () { return call('info').then(function () { return true; }, function () { return false; }); },
+            info: function () { return call('info'); },
+            list: function (path) { return call('list', { path: path || '/' }); },
+            stat: function (path) { return call('stat', { path: path }); },
+            exists: function (path) { return call('stat', { path: path }).then(function (s) { return !!s.exists; }); },
+            read: read,
+            readText: readText,
+            readJson: function (path, def) {
+                return readText(path).then(function (t) { return JSON.parse(t); }, function (e) { if (e.code === 'not-found' && def !== undefined) return def; throw e; });
+            },
+            write: function (path, data) { return put(path, data, false); },
+            append: function (path, data) { return put(path, data, true); },
+            writeText: function (path, text) { return put(path, String(text), false); },
+            writeJson: function (path, value) { return put(path, JSON.stringify(value), false); },
+            createFolder: function (path) { return call('mkdir', { path: path }); },
+            remove: function (path) { return call('remove', { path: path }); },
+            _message: ch._message
+        };
+    })();
+
     /* MyPC.open (API 25; API 26: over the app): a picture, video or song of Google Drive (a MyPC.drive file object) or of a USB
      * drive (a MyPC.usb.list entry) opens in My PC's own app: MyPhotos, MyVideos or MyMusic, ON TOP of the app (API 26): the app is
      * paused (onPause), the window zooms out of opts.from, and Back shrinks it back and the app goes on (onResume), same screen,
@@ -2543,7 +2589,7 @@ var MyPC = (function () {
 
     var pub = {
         version: VERSION,
-        apiLevel: API,                   // 3 added MyPC.multiplayer, 4 MyPC.pad and the pad option of init(), 7 MyPC.bluetooth, 8 MyPC.sensors, 9 MyPC.gamepad, 10 MyPC.net / ai / mic, 11 error reports (MyPC.report), 12 MyPC.notify + MyPC.launch, 13 MyPC.text, 14 MyPC.drive, 15 no input while paused, 16 MyPC.usb + MyPC.copy, 17 MyPC.video + MyPC.back + init keys + MyPC.text.keyboard, 18 every button to the app: onInput returning false for 'cancel' = nothing to close (My PC's menu), 19 MyPC.buttons (init keys 'buttons': the remote's buttons by name), 22 MyPC.bug (a bug report with a log and a screenshot), 23 the USB copy for when the internet fails (MyPC.offline, fetch() from the drive), 24 MyPC.stt (speech to text), 25 MyPC.open (a picture / video / song in MyPhotos / MyVideos / MyMusic) + MyPC.usb.remove, 26 MyPC.open over the app (no reload, init uses, the from zoom), 27 MyPC.music (MyMusic's playlists and radio favourites, played under the app, JSON only) (the protocol version above stays 1: older apps and shells keep working)
+        apiLevel: API,                   // 3 added MyPC.multiplayer, 4 MyPC.pad and the pad option of init(), 7 MyPC.bluetooth, 8 MyPC.sensors, 9 MyPC.gamepad, 10 MyPC.net / ai / mic, 11 error reports (MyPC.report), 12 MyPC.notify + MyPC.launch, 13 MyPC.text, 14 MyPC.drive, 15 no input while paused, 16 MyPC.usb + MyPC.copy, 17 MyPC.video + MyPC.back + init keys + MyPC.text.keyboard, 18 every button to the app: onInput returning false for 'cancel' = nothing to close (My PC's menu), 19 MyPC.buttons (init keys 'buttons': the remote's buttons by name), 22 MyPC.bug (a bug report with a log and a screenshot), 23 the USB copy for when the internet fails (MyPC.offline, fetch() from the drive), 24 MyPC.stt (speech to text), 25 MyPC.open (a picture / video / song in MyPhotos / MyVideos / MyMusic) + MyPC.usb.remove, 26 MyPC.open over the app (no reload, init uses, the from zoom), 27 MyPC.music (MyMusic's playlists and radio favourites, played under the app, JSON only), 28 MyPC.files (the app's own folder MyPC/Data/<id> on a USB drive, seen as "/") (the protocol version above stays 1: older apps and shells keep working)
         multiplayer: multiplayer,
         pad: pad,
         bluetooth: bluetooth,
@@ -2558,6 +2604,7 @@ var MyPC = (function () {
         text: text,
         drive: drive,
         usb: usb,
+        files: files,
         copy: copy,
         open: openApp,
         music: music,

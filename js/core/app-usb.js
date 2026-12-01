@@ -1,7 +1,8 @@
 /* Installed apps and games saved on a USB drive, for when the internet fails (owner request 2026-11-19).
  *
  * Saving: an installed (store) app opened while online is remembered; when a USB drive is plugged in, My PC first makes the
- * app's folder <drive>/MyPC/apps/<id>/, then downloads the app into a folder of its own version <id>/<key>/ (key = version +
+ * app's folder <drive>/MyPC/Apps/<id>/ (owner request 2026-12-01: was MyPC/apps; copies there are moved over once per drive,
+ * migrate(); the app's own data folder MyPC/Data/<id> is js/core/app-data.js), then downloads the app into a folder of its own version <id>/<key>/ (key = version +
  * the GitHub tree, so a change published under the same version is noticed), and only when EVERY file is there it writes
  * <id>/saved.json pointing at it and removes the older copy. A half-saved copy is never used. A newer version in the store
  * (desktop start, or the next opening) saves the new copy the same way; the old one stays usable until then.
@@ -28,14 +29,14 @@ var AppUsb = (function () {
     'use strict';
 
     var KEY = 'arc_dev_appusb', ON = 'arc_dev_appusb_on', LEASE = 'arc_dev_appusb_lease';
-    var ROOT = 'MyPC/apps', SAVED = 'saved.json', SDK_DIR = '__mypc';
+    var ROOT = 'MyPC/Apps', OLD_ROOT = 'MyPC/apps', SAVED = 'saved.json', SDK_DIR = '__mypc';
     var PIECE = 4 * 1024 * 1024, PIECE_GAME = 1024 * 1024, MAX_BYTES = 1024 * 1024 * 1024, MAX_FILES = 4000;
     var RECHECK = 24 * 3600000, PROBE_MS = 4000, GET_MS = 10 * 60000, STALL_MS = 20000, RETRY = 10 * 60000;
     // never saved unless "offline" lists them: tools, tests, docs, sources of data, dot files, notes
     var SKIP = /^(node_modules|tests?|tools|docs|scripts|raw|bot_log|android[^/]*|\.github)\/|(^|\/)\.[^/]*$|(^|\/)\.[^/]*\/|\.(md|ps1|sh|bat|mjs)$|^(package(-lock)?\.json|LICENSE[^/]*|Makefile)$/i;
     var SDK_RE = /(<script[^>]+src=["'])(?:https?:)?\/\/(?:imad-os\.github\.io\/g|pc\.geekspro\.us)\/sdk\/mypc-sdk\.js[^"']*(["'])/gi;
 
-    var st = null, fns = [], started = false, gamePage = false, run = null, wakeT = 0, leaseT = 0, found = {};
+    var st = null, fns = [], started = false, gamePage = false, run = null, wakeT = 0, leaseT = 0, found = {}, moved = {};
     var tab = (function () {
         var t = '';
         try { t = sessionStorage.getItem('mypc_au_tab') || ''; } catch (e) {}
@@ -116,7 +117,7 @@ var AppUsb = (function () {
     function rmdir(p, cb) {
         var fs = typeof tizen !== 'undefined' && tizen.filesystem;
         cb = cb || function () {};
-        if (!UsbFs.inside(p) || p.split('/').length < 8) return later(function () { cb(err('bad-request')); });     // only <drive>/MyPC/apps/<id>/<key>
+        if (!UsbFs.inside(p) || p.split('/').length < 8) return later(function () { cb(err('bad-request')); });     // only <drive>/MyPC/Apps/<id>/<key>
         try {
             if (fs.deleteDirectory) return fs.deleteDirectory(p, true, function () { cb(null); }, function (x) { cb(err('io', String(x && x.message || x))); });
             fs.resolve(UsbFs.parent(p), function (d) { d.deleteDirectory(p, true, function () { cb(null); }, function (x) { cb(err('io', String(x && x.message || x))); }); }, function () { cb(err('gone')); }, 'rw');
@@ -132,6 +133,60 @@ var AppUsb = (function () {
     function uri(p) {
         try { var fs = tizen.filesystem; if (fs && fs.toURI) return fs.toURI(p); } catch (e) {}
         return 'file://' + encodeURI(p);
+    }
+
+    /* ---------------- MyPC/apps -> MyPC/Apps (owner request 2026-12-01), once per drive and page ----------------
+     * FAT32 / exFAT (most USB drives) do not tell apps from Apps: the folder is renamed in two steps (apps -> Apps-moving -> Apps).
+     * A drive that has both (case-sensitive, e.g. ext4): each app folder only in apps is moved into Apps, then the empty apps goes.
+     * Whatever fails, nothing is lost: find() and the saving still read a copy left in MyPC/apps. */
+    var TMP = 'Apps-moving';
+    function migrate(drivePath, cb) {
+        var m = moved[drivePath];
+        if (m === true) return later(cb);
+        if (m) return m.push(cb);
+        var waiting = moved[drivePath] = [cb], top = drivePath + '/MyPC';
+        function done() { moved[drivePath] = true; waiting.forEach(function (f) { try { f(); } catch (e) {} }); }
+        UsbFs.list(top, function (e, items) {
+            if (e || !items) return done();
+            var names = {};
+            items.forEach(function (x) { if (x.dir) names[x.name] = 1; });
+            if (names.Apps && !names.apps) return names[TMP] ? UsbFs.list(top + '/' + TMP, function (e1, l) { if (!e1 && l && !l.length) UsbFs.removeAny(top + '/' + TMP, done); else done(); }) : done();
+            if (!names.Apps && !names.apps) return names[TMP] ? UsbFs.rename(top + '/' + TMP, 'Apps', function () { done(); }) : done();
+            if (!names.Apps) {
+                return UsbFs.rename(top + '/apps', TMP, function (e2) {
+                    if (e2) { try { console.warn('[AppUsb] MyPC/apps not renamed: ' + (e2.message || e2.code)); } catch (x) {} return done(); }
+                    UsbFs.rename(top + '/' + TMP, 'Apps', function () { found = {}; done(); });
+                });
+            }
+            // both: the app folders only in MyPC/apps move into MyPC/Apps
+            UsbFs.list(top + '/Apps', function (e3, have) {
+                var in2 = {};
+                (have || []).forEach(function (x) { in2[x.name] = 1; });
+                UsbFs.list(top + '/apps', function (e4, old) {
+                    var todo = (old || []).filter(function (x) { return x.dir && !in2[x.name]; }), i = 0;
+                    (function nx() {
+                        if (i >= todo.length) {
+                            return UsbFs.list(top + '/apps', function (e5, left) { if (!e5 && left && !left.length) UsbFs.removeAny(top + '/apps', function () { found = {}; done(); }); else { found = {}; done(); } });
+                        }
+                        UsbFs.moveInto(todo[i++].path, top + '/Apps', function () { nx(); });
+                    })();
+                });
+            });
+        });
+    }
+    // the saved.json of an app on a drive: MyPC/Apps first, then a copy still in MyPC/apps. cb(saved | null, appDir)
+    function readSavedOn(drivePath, id, cb) {
+        migrate(drivePath, function () {
+            var nd = drivePath + '/' + ROOT + '/' + safeId(id), od = drivePath + '/' + OLD_ROOT + '/' + safeId(id);
+            readSaved(nd, function (s) {
+                if (s) return cb(s, nd);
+                // the same folder on a drive that does not tell apps from Apps: no second read
+                UsbFs.stat(drivePath + '/' + OLD_ROOT, function (e, x) {
+                    if (e || !x.exists) return cb(null, nd);
+                    readSaved(od, function (s2) { cb(s2, s2 ? od : nd); });
+                });
+            });
+        });
     }
 
     /* ---------------- the saved copy on a plugged drive ---------------- */
@@ -152,8 +207,8 @@ var AppUsb = (function () {
             var i = 0;
             (function next() {
                 if (i >= ds.length) { found[id] = { at: Date.now(), copy: null }; return cb(null); }
-                var d = ds[i++], appDir = d.path + '/' + ROOT + '/' + safeId(id);
-                readSaved(appDir, function (s) {
+                var d = ds[i++];
+                readSavedOn(d.path, id, function (s, appDir) {
                     if (!s) return next();
                     var dir = appDir + '/' + s.key, entry = safePath(s.entry);
                     UsbFs.stat(dir + '/' + entry, function (e2, x) {
@@ -320,33 +375,37 @@ var AppUsb = (function () {
             if (job.stop) return end(err('stopped'));
             if (!ds || !ds.length) return end(err('nousb'));
             // the drive that already has this app, else the one with the most room
-            var i = 0, drive = null, old = null;
+            var i = 0, drive = null, old = null, oldDir = '';
             (function look() {
-                if (i >= ds.length) { if (!drive) drive = ds.slice().sort(function (x, y) { return (y.free || 0) - (x.free || 0); })[0]; return start(); }
+                if (i >= ds.length) { if (!drive) drive = ds.slice().sort(function (x, y) { return (y.free || 0) - (x.free || 0); })[0]; return migrate(drive.path, start); }
                 var d = ds[i++];
-                readSaved(d.path + '/' + ROOT + '/' + safeId(id), function (s) { if (s) { drive = d; old = s; return start(); } look(); });
+                readSavedOn(d.path, id, function (s, dir) { if (s) { drive = d; old = s; oldDir = dir; return start(); } look(); });
             })();
             function start() {
                 var appDir = drive.path + '/' + ROOT + '/' + safeId(id);
+                // a copy still in MyPC/apps (it could not be moved): the new one goes in MyPC/Apps, its files copied from there,
+                // then the old folder goes (no rollback to it)
+                var legacy = old && oldDir && oldDir !== appDir;
                 // the app's own folder first (owner: "make sure it creates the app folder first")
                 mkdirs(appDir, function (e1) {
                     if (e1) return end(e1);
                     if (job.stop) return end(err('stopped'));
                     fileList({ url: r.url, entry: r.entry, v: r.v }, function (e2, fl) {
                         if (e2) return end(e2);
-                        if (old && old.key === fl.key) { set(id, { state: 'saved', sv: r.v, q: 0, checked: Date.now(), drive: drive.name, done: fl.bytes, total: fl.bytes }); return end(null); }
+                        if (old && old.key === fl.key && !legacy) { set(id, { state: 'saved', sv: r.v, q: 0, checked: Date.now(), drive: drive.name, done: fl.bytes, total: fl.bytes }); return end(null); }
                         if (drive.free && fl.bytes + 20 * 1048576 > drive.free) return end(err('full'));
-                        saveCopy(job, id, drive, appDir, fl, old, function (e3) {
+                        saveCopy(job, id, drive, appDir, fl, old ? { key: old.key, sha: old.sha, dir: oldDir } : null, function (e3) {
                             if (e3) return end(e3);
                             var s = { mypc: 1, id: id, name: r.name, v: r.v, key: fl.key, entry: fl.entry, url: r.url, at: Date.now(), n: fl.files.length, bytes: fl.bytes, sha: {} };
-                            if (old && old.key !== fl.key) { s.prev = old.key; s.pv = old.v || ''; }
+                            if (old && old.key !== fl.key && !legacy) { s.prev = old.key; s.pv = old.v || ''; }
                             fl.files.forEach(function (f) { if (f.sha) s.sha[f.p] = f.sha; });
                             // switched to the new copy only now, when every file of it is on the drive
                             writeAll(appDir + '/' + SAVED, enc(JSON.stringify(s)), function (e4) {
                                 if (e4) return end(e4);
                                 delete found[id];
                                 // the version before stays as the way back (rollback); the one before that goes
-                                if (old && old.prev && old.prev !== fl.key && old.prev !== old.key) rmdir(appDir + '/' + old.prev);
+                                if (legacy) UsbFs.removeAny(oldDir, function () {});
+                                else if (old && old.prev && old.prev !== fl.key && old.prev !== old.key) rmdir(appDir + '/' + old.prev);
                                 set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: fl.bytes, total: fl.bytes, err: '', pv: s.pv || '' });
                                 if (typeof Notify !== 'undefined' && !job.fast) Notify.show({ id: 'appusb', kind: 'ok', silent: gamePage, text: t('auDone').replace('%s', r.name || id).replace('%d', drive.name) });
                                 end(null);
@@ -374,7 +433,7 @@ var AppUsb = (function () {
                 if (i >= files.length) return pages();
                 var f = files[i++];
                 if (/\.html?$/i.test(f.p)) { html.push(f); return nextFile(); }
-                saveFile(job, rec(id).url, dir, f, old ? { dir: appDir + '/' + old.key, sha: old.sha || {} } : null, progress, function (e) {
+                saveFile(job, rec(id).url, dir, f, old ? { dir: (old.dir || appDir) + '/' + old.key, sha: old.sha || {} } : null, progress, function (e) {
                     if (e) return cb(e);
                     gap(nextFile);
                 });
@@ -516,7 +575,7 @@ var AppUsb = (function () {
         if (started) return;
         started = true;
         if (!supported()) return;
-        try { tizen.filesystem.addStorageStateChangeListener(function () { found = {}; kick(3000); }); } catch (e) {}
+        try { tizen.filesystem.addStorageStateChangeListener(function () { found = {}; moved = {}; kick(3000); }); } catch (e) {}
         if (typeof NetMode !== 'undefined' && NetMode.onChange) NetMode.onChange(function (i) { if (i.mode === 'online') kick(5000); else stop(); });
         // the game page: not while the app is still loading
         kick(gamePage ? 30000 : 8000);
@@ -547,6 +606,6 @@ var AppUsb = (function () {
 
     return { failed: failed, setFailed: setFailed, clearFailed: clearFailed, supported: supported, on: on, setOn: setOn, init: init, want: want, refresh: refresh, has: has, size: size, installed: installed, install: install, pick: pick, find: find, readFile: readFile,
              list: list, remove: remove, onChange: function (fn) { fns.push(fn); }, offChange: function (fn) { fns = fns.filter(function (f) { return f !== fn; }); },
-             probe: probe, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
+             probe: probe, migrate: migrate, ROOT: ROOT, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
 })();
 if (typeof module !== 'undefined') module.exports = AppUsb;

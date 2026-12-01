@@ -492,6 +492,12 @@
   `usbfile` message -> `AppUsb.readFile`) and a memory localStorage. Notify card `appusb`. Control Panel > System: switch (admin,
   `arc_dev_appusb_on`, on by default) + one row per app (OK = remove). Tests: `MYPC_ONLY=appusb` (section 54; the fake drive is served at
   https://usb-files.test). Not proven on a real TV yet: file:// frames, `deleteDirectory` / `copyFile` on Tizen 9. GUIDE.md section 22.
+- **USB folders MyPC/Apps + MyPC/Data (owner request 2026-12-01, build 206, SDK API 28)**: app copies live in `<drive>/MyPC/Apps/<id>/`
+  (was `MyPC/apps`; `AppUsb.migrate` renames it once per drive and page in two steps `apps` -> `Apps-moving` -> `Apps` since FAT does not tell
+  the cases apart, or moves each app folder in when a drive has both; a copy left in `apps` is still found and replaced). Each app's own data
+  folder `<drive>/MyPC/Data/<id>/` = `MyPC.files` (`js/core/app-data.js` `AppData`, bridge `files`, no prompt): the app sees it as `/`, any `..`,
+  dot names, names FAT refuses = `bad-request`, messages never carry the real path, 16 MB per call, `nousb` without a drive. GUIDE.md section 26.
+  Tests: `MYPC_ONLY=files` (section 59), migration in `MYPC_ONLY=appusb`.
 - **Speech to text (API 24, owner request 2026-11-20)**: `js/core/stt.js` (`Stt`) + strings `js/core/i18n-stt.js` (keep `sttPrivacy` true),
   Control Panel > **Speech to text** (page `speech`, per profile key `stt` { on (off by default), lang auto / en / fr / es / ar, engine auto / ai }, Try it).
   Engines: the phone's own recognizer (Buttons mode phone whose hello has `caps.sr`: Chrome on a phone; protocol `stt` / `sr` in controllers.js +
