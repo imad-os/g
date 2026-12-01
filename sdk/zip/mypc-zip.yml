@@ -22,7 +22,7 @@ jobs:
   zip:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5         # Node.js 24
 
       - name: Zip the app folder and attach it to release v<version>
         env:
