@@ -623,9 +623,27 @@ var GameHost = (function () {
         it.push({ id: '_s_back', label: I18n.t('back') });
         return it;
     }
+    // the bottom line of My PC's menu: which version of the app is running now, where it came from, its SDK and My PC's build
+    // (owner request 2026-12-01: "show the app or game version so I make sure what version is loaded"). Only what is known.
+    function versionLine() {
+        if (!game) return '';
+        var t = I18n.t, r = game.remote, parts = [], v = '';
+        if (r) v = String(r.usb ? r.usb.v || r.version || '' : r.version || '');
+        else if (game.manifest) v = String(game.manifest.version || '');
+        if (v) parts.push(t('glVersion').replace('%v', v));
+        var b = !r && game.manifest && game.manifest.build;                 // built-in games: their game-manifest.json build
+        if (b) parts.push(t('build') + ' ' + b);
+        if (!v && !b) parts.push(t('glVersion').replace('%v', '?'));         // unknown: said so, never left out
+        parts.push(r ? (r.usb ? (r.usb.chosen ? t('glInstalled') : t('glUsb')).replace('%d', r.usb.drive || 'USB') : t('glOnline')) : t('glBuiltIn'));
+        if (said.sdk) parts.push('SDK ' + said.sdk);
+        try { if (typeof AppBoot !== 'undefined' && AppBoot.build()) parts.push('My PC ' + t('build').toLowerCase() + ' ' + AppBoot.build()); } catch (e) {}
+        return parts.join(' · ');
+    }
     function renderPause(focusId) {
         var box = $('pause-items');
         box.innerHTML = '';
+        var ver = $('pause-ver');
+        if (ver) ver.textContent = versionLine();
         $('pause-title').textContent = I18n.t(pauseSub ? 'asTitle' : 'paused');
         var bgOn = runsInBackground(), tag = $('pause-bg');
         tag.className = 'pause-bg' + (bgOn ? ' on' : '');
