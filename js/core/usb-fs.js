@@ -12,6 +12,8 @@
  *   UsbFs.writer(path, append, cb) cb(err, { write(u8, cb), close(cb) })     append false: a new (or emptied) file
  *   UsbFs.remove(path, cb)         a file
  *   UsbFs.removeAny(path, cb)      a file, or a folder with everything in it (MyPC.usb.remove); never a whole drive
+ *   UsbFs.rename(path, newName, cb) a file or folder gets a new name in the same folder (MyPC/apps -> MyPC/Apps)
+ *   UsbFs.moveInto(path, dir, cb)  a folder moved into another folder, keeping its name
  *   UsbFs.safeName(name)           a name FAT32 / exFAT / NTFS accept
  *   UsbFs.inside(path)             true when the path is inside a drive of the last drives() answer (no "..")
  * Errors { code, message }: perm (no privilege: older package), gone (not there / drive removed), full, too-big (FAT32: 4 GB
@@ -313,7 +315,30 @@ var UsbFs = (function () {
         });
     }
 
-    return { supported: supported, drives: drives, list: list, stat: stat, mkdir: mkdir, read: read, writer: writer, remove: remove, removeAny: removeAny,
+    // a new name in the same folder (Tizen 5.0+ rename, else the older File API's moveTo). Never a drive itself.
+    function rename(path, newName, cb) {
+        var fs = tz(), p = clean(path), n = String(newName || '');
+        cb = cb || function () {};
+        if (!fs || !p || !n || n !== safeName(n) || /^\.\.?$/.test(n)) return later(function () { cb(err('bad-request')); });
+        for (var i = 0; i < known.length; i++) if (p === known[i]) return later(function () { cb(err('bad-request', 'A whole USB drive cannot be renamed.')); });
+        var q = join(parent(p), n);
+        try {
+            if (fs.rename) return fs.rename(p, n, function () { cb(null); }, function (x) { cb(tzErr(x)); });
+            fs.resolve(parent(p), function (d) { d.moveTo(p, q, false, function () { cb(null); }, function (x) { cb(tzErr(x)); }); }, function (x) { cb(tzErr(x)); }, 'rw');
+        } catch (x) { later(function () { cb(tzErr(x)); }); }
+    }
+    // a folder moved into the folder dir (its name kept): Tizen 5.0+ moveDirectory, else moveTo with the whole new path
+    function moveInto(path, dir, cb) {
+        var fs = tz(), p = clean(path), d0 = clean(dir);
+        cb = cb || function () {};
+        if (!fs || !p || !d0) return later(function () { cb(err('bad-request')); });
+        try {
+            if (fs.moveDirectory) return fs.moveDirectory(p, d0, false, function () { cb(null); }, function (x) { cb(tzErr(x)); });
+            fs.resolve(parent(p), function (d) { d.moveTo(p, join(d0, base(p)), false, function () { cb(null); }, function (x) { cb(tzErr(x)); }); }, function (x) { cb(tzErr(x)); }, 'rw');
+        } catch (x) { later(function () { cb(tzErr(x)); }); }
+    }
+
+    return { supported: supported, drives: drives, list: list, stat: stat, mkdir: mkdir, read: read, writer: writer, remove: remove, removeAny: removeAny, rename: rename, moveInto: moveInto,
              safeName: safeName, inside: inside, join: join, base: base, parent: parent, FAT_MAX: FAT_MAX };
 })();
 if (typeof module !== 'undefined') module.exports = UsbFs;
