@@ -368,6 +368,9 @@
   (`Input.setPadMap` / `padMapOf`; a custom map wins over the swap setting, picking Automatic / Swap / Don't swap drops it). Applied in `faceMap`,
   so everything follows (actions, shortcuts, the test, `MyPC.gamepad`), and the SDK applies it to the app's own `navigator.getGamepads()` too
   (`pads` message carries `i` + `map`; same wrapper objects every call).
+- **Version line in My PC's menu (owner request 2026-12-01, build 205)**: at the bottom of the menu over an app / game (`#pause-ver`,
+  `versionLine()` in game-host.js): the version that runs (installed USB copy's `usb.v`, else `remote.version`; built-in games their
+  game-manifest `build`; unknown = "Version ?"), where it opens from, the app's SDK API (hello) and My PC's build. Tests: `MYPC_ONLY=flow` + `playable`.
 - **App settings per user (owner request 2026-11-12, build 161, API 21)**: My PC's menu over an app / game has **App settings** (sub-page of the
   pause menu, Back returns to the menu), also Control Panel > Gaming > Settings of each app and game. Profile key `app_prefs` { <id>: { bg, direct,
   keys, quiet } }, a value equal to the default is not kept: `bg` overrides config `allow_background_running`; `direct` is OFF by default (owner decision 2026-11-13, build 171: `direct: true` = the user allowed it); off = the app cannot read

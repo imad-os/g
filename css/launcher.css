@@ -673,6 +673,9 @@ html.win-covers-app .game-frame-box { visibility: hidden; }
 .pause-items .btn { display: block; width: 100%; margin: 0 0 16px; }
 /* My PC's menu > App settings: whose settings they are, and what the focused one does */
 .pause-desc { margin: -14px 0 24px; font-size: 22px; color: #bdbdbd; }
+/* the running app's version, source and SDK at the bottom of My PC's menu (owner request 2026-12-01: "make sure what version is loaded") */
+.pause-ver { margin: 18px 0 -16px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.12); font-size: 20px; line-height: 1.4; color: #9a9a9a; unicode-bidi: plaintext; }
+.pause-ver:empty { display: none; }
 .pause-hint { min-height: 60px; margin: 4px 0 0; font-size: 21px; line-height: 1.4; color: #a9a9a9; text-align: start; }
 
 /* ---------- notifications (js/launcher/notify.js, shown above games too) ----------

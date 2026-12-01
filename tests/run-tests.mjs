@@ -384,6 +384,8 @@ async function playable(page, id = 'blocks') {
     await tvBack(page);         // pause
     await page.waitForTimeout(100);
     const paused = await page.evaluate(() => window.GameHost.state());
+    const ver = await page.evaluate(() => document.getElementById('pause-ver').textContent);
+    check(/^Build \d+ · Built in · My PC build \d+$/.test(ver), 'a built-in game\'s menu shows its build at the bottom (' + ver + ')');
     await page.evaluate(() => { const b = document.querySelectorAll('#pause-items button'); b[b.length - 1].click(); });
     const idle = await page.waitForFunction(() => window.GameHost && window.GameHost.state() === 'idle', null, { timeout: 15000 }).then(() => true, () => false);   // the desktop page loads again
     return running && stays && paused === 'paused' && idle;
@@ -6673,6 +6675,8 @@ async function flowTests(browser, base) {
     const menuClick = (id) => pg.evaluate((id) => document.querySelector('#pause-items [data-id="' + id + '"]').click(), id);
     await menuOpen();
     const mainItems = await menuItems();
+    const verLine = await pg.evaluate(() => document.getElementById('pause-ver').textContent);
+    check(/^Version [^ ?]+ · Opens online · SDK \d+ · My PC build \d+$/.test(verLine), 'My PC\'s menu shows the running app\'s version, where it opens from, its SDK and My PC\'s build at the bottom (' + verLine + ')');
     await menuClick('_appset');
     const setItems = await menuItems();
     const setText = await pg.evaluate(() => document.getElementById('pause').innerText);
