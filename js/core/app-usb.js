@@ -46,7 +46,7 @@ var AppUsb = (function () {
     var FILES_NAME = 'mypc-files.json', FILES = 'files.json', FAST_FILES = 300;
     // codes that mean "try again later" (never the whole zip instead)
     var SOFT = { network: 1, limit: 1, nousb: 1, gone: 1, offline: 1, stopped: 1, full: 1 };
-    var RECHECK = 24 * 3600000, PROBE_MS = 4000, GET_MS = 10 * 60000, STALL_MS = 20000, RETRY = 10 * 60000;
+    var RECHECK = 24 * 3600000, PROBE_MS = 4000, GET_MS = 30 * 60000, STALL_MS = 60000, RETRY = 10 * 60000;
     // never saved unless "offline" lists them: tools, tests, docs, sources of data, dot files, notes
     var SKIP = /^(node_modules|tests?|tools|docs|scripts|raw|bot_log|android[^/]*|\.github)\/|(^|\/)\.[^/]*$|(^|\/)\.[^/]*\/|\.(md|ps1|sh|bat|mjs)$|^(package(-lock)?\.json|LICENSE[^/]*|Makefile)$/i;
     var SDK_RE = /(<script[^>]+src=["'])(?:https?:)?\/\/(?:imad-os\.github\.io\/g|pc\.geekspro\.us)\/sdk\/mypc-sdk\.js[^"']*(["'])/gi;
@@ -77,7 +77,8 @@ var AppUsb = (function () {
 
     /* ---------------- web requests (no CORS on the TV; GitHub Pages and api.github.com allow it in a browser) ---------------- */
     // cb(err, data, status): type 'text' | 'json' | 'arraybuffer'; range [from, to] or null
-    // two limits (owner 2026-11-28: "it was progressing, then it said timeout"): STALL_MS with no byte arriving, GET_MS in all.
+    // two limits (owner 2026-11-28: "it was progressing, then it said timeout"): STALL_MS with no byte arriving, GET_MS in all
+    // (owner 2026-12-02, bigger games: 60 s with no byte (was 20), 30 min per request (was 10), a piece tried 6 times (was 3)).
     // While bytes arrive, `onBytes(loaded)` (the piece being downloaded) moves the progress bar.
     var onBytes = null;
     function get(url, type, range, cb) {
@@ -800,7 +801,7 @@ var AppUsb = (function () {
                     var to = Math.min(f.size, at + piece()) - 1;
                     var tries = 0;
                     (function piece1() { get(url, 'arraybuffer', [at, to], function (e3, buf, status) {
-                        if (e3 && e3.code === 'network' && ++tries < 4 && !job.stop) return setTimeout(piece1, 1500 * tries);   // a weak line: the same piece again
+                        if (e3 && e3.code === 'network' && ++tries < 7 && !job.stop) return setTimeout(piece1, Math.min(15000, 1500 * tries * tries));   // a weak line: the same piece again
                         if (e3) return close(e3);
                         if (status !== 206 && at > 0) return close(err('network', 'No Range answer: ' + f.p));
                         var u8 = new Uint8Array(buf);

@@ -15,7 +15,9 @@
 var GameHost = (function () {
     'use strict';
 
-    var LOAD_TIMEOUT_MS = 20000, LOAD_MAX_MS = 15 * 60000, FILE_TIMEOUT_MS = 10000, USB_SILENT_MS = +(window.MYPC_USB_SILENT_MS || 10000);   // USB_SILENT_MS: the installed USB copy's page said nothing = online
+    // big games (owner 2026-12-02: "my game got even bigger, raise the download and launch timeouts", 2000+ files): no progress 60 s (was 20),
+    // 60 min (was 15) since the LAST install progress (an install that keeps moving never hits it), the USB page's first word 30 s (was 10)
+    var LOAD_TIMEOUT_MS = 60000, LOAD_MAX_MS = 60 * 60000, FILE_TIMEOUT_MS = 10000, USB_SILENT_MS = +(window.MYPC_USB_SILENT_MS || 30000);   // USB_SILENT_MS: the installed USB copy's page said nothing = online
 
     var state = 'idle';         // idle | loading | running | paused | error
     function setState(s) { state = s; if (typeof TouchPad !== 'undefined') TouchPad.state(s); }
@@ -181,7 +183,7 @@ var GameHost = (function () {
         if (s) { s.removeAttribute('data-i18n'); s.textContent = text; }
         if (box) box.className = 'gl-status' + (ok ? ' gl-ok' : '');
         if (p !== undefined) setProgress(p);
-        if (state === 'loading') kickLoad();
+        if (state === 'loading') { kickLoad(); armMax(); }
     }
     // the steps of an install under the status line (fast updates, GUIDE section 28): [{ text, state: done | now | todo }], null = none
     function loadingSteps(list) {
@@ -207,7 +209,7 @@ var GameHost = (function () {
             li.textContent = list[i].text;
             box.appendChild(li);
         }
-        if (state === 'loading') kickLoad();
+        if (state === 'loading') { kickLoad(); armMax(); }
     }
     function resetStatus() {
         loadingSteps(null);
@@ -298,7 +300,9 @@ var GameHost = (function () {
             if (m.type === 'usbfile') {
                 if (usb && typeof d.rid === 'number' && typeof AppUsb !== 'undefined') {
                     var src = e.source, rid = d.rid;
+                    if (state === 'loading') kickLoad();                    // a big game reading its files while it starts = progress
                     AppUsb.readFile(usb, String(d.p || ''), function (er, buf) {
+                        if (state === 'loading') kickLoad();
                         try { if (er) src.postMessage({ mypc: 1, type: 'usbfile', data: { rid: rid, error: er.code } }, '*'); else src.postMessage({ mypc: 1, type: 'usbfile', data: { rid: rid, b: buf } }, '*', [buf]); } catch (x) {}
                     });
                 }
@@ -512,6 +516,11 @@ var GameHost = (function () {
         clearTimeout(loadTimer);
         loadTimer = setTimeout(function () { fail('timeout'); }, LOAD_TIMEOUT_MS);
     }
+    // the limit for the whole start, counted again from each install progress (a big game's download can take longer than an hour on a slow line)
+    function armMax() {
+        clearTimeout(loadMax);
+        loadMax = setTimeout(function () { if (state === 'loading') fail('timeout: over ' + Math.round(LOAD_MAX_MS / 60000) + ' min in all'); }, LOAD_MAX_MS);
+    }
     // a question on the start screen (Update available): no limit while the person decides; the next progress starts it again
     function loadingWait() { clearTimeout(loadTimer); }
     function armSilent() {
@@ -532,8 +541,7 @@ var GameHost = (function () {
         // two limits (owner 2026-11-28: "it was progressing, then it said timeout"): LOAD_TIMEOUT_MS with NO progress at all (every
         // progress of the app, of an install or of the start screen starts it again: kickLoad), and LOAD_MAX_MS for the whole start
         kickLoad();
-        clearTimeout(loadMax);
-        loadMax = setTimeout(function () { if (state === 'loading') fail('timeout: over ' + Math.round(LOAD_MAX_MS / 60000) + ' min in all'); }, LOAD_MAX_MS);
+        armMax();
         said = { hello: 0, progress: 0, at: Date.now(), sdk: 0, any: 0 };
         var token = ++loadSeq;
         $('game-frame-box').classList.toggle('wide', wideOnly());

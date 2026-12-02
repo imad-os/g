@@ -73,7 +73,7 @@
   = it opens from its site (needed for service workers: MyDrive's Drive video streaming). Per person in My PC's menu > App settings > "Opens
   from" (`app_prefs[id].run` 'usb' | 'online', reopens the app at once; `GameHost.runMode`). Shown on the start screen chips. No USB drive =
   online. **An installed copy that does not start falls back to online (imad's TV, build 194: Tangier TAXI stayed on "Getting things ready",
-  then "check your connection"; build 195)**: no message at all from its page in 10 s (`USB_SILENT_MS`) or a load failure = `GameHost.usbToOnline`:
+  then "check your connection"; build 195)**: no message at all from its page in 30 s (`USB_SILENT_MS`, was 10 s) or a load failure = `GameHost.usbToOnline`:
   report (Manager > Errors, with the file:// address and whether the SDK ran), card `auUsbFailed`, the online version opens; that version is noted
   in `arc_dev_appusb_fail` (`AppUsb.failed / setFailed / clearFailed`) so it opens online at once next time; two apps "silent" = this TV opens no
   USB page, all online. "Opens from: USB" in App settings clears it. **Build 196 (imad's error report: "the SDK never answered in 20 s
@@ -82,9 +82,9 @@
   `<base href="https://mypc-usb.invalid/...">` + `PRELUDE` serving fetch / src setters / Audio / addModule through `usbfile` messages,
   `window.MYPC_USB`; the SDK then skips its own shims). Real Tangier TAXI reaches ready this way in a browser. Notes in
   `arc_dev_appusb_fail` from before build 196 are forgotten. **Start limits (owner 2026-11-28: "progressing, then timeout")**: the start screen
-  fails only after `LOAD_TIMEOUT_MS` (20 s) with NO progress (`kickLoad`: app progress, hello, `loadingStatus`), `LOAD_MAX_MS` 15 min in all,
-  none while "Update available" waits (`GameHost.loadingWait`); `AppUsb` downloads: 20 s with no byte (`STALL_MS`), 10 min per request,
-  a piece retried 3 times, bytes on the way move the bar (`onBytes`).
+  fails only after `LOAD_TIMEOUT_MS` (60 s) with NO progress (`kickLoad`: app progress, hello, `loadingStatus`, each file a USB copy reads), `LOAD_MAX_MS` 60 min
+  counted again from each install progress (`armMax`), none while "Update available" waits (`GameHost.loadingWait`); `AppUsb` downloads: 60 s with no byte (`STALL_MS`), 30 min per request,
+  a piece retried 6 times (owner 2026-12-02: "my game got even bigger": every limit raised, was 20 s / 15 min / 20 s / 10 min / 3; a USB page's file read 120 s), bytes on the way move the bar (`onBytes`).
   Tests: `MYPC_ONLY=appusb` (section 54).
 - `js/launcher/`: desktop shell (`desktop.js`), full-screen app window (`window.js`), apps
   (`apps/*.js`: settings, explorer, browser, calculator, calendar, scores), on-screen keyboard,

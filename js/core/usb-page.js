@@ -71,7 +71,7 @@ var UsbPage = (function () {
         // the app's own file -> { b: ArrayBuffer, s: 200 | 404 } read by My PC from the drive
         function read(rel) {
             return new Promise(function (ok, no) {
-                var id = 1e6 + (++rid), t = setTimeout(function () { delete reqs['p' + id]; no(new TypeError('Failed to fetch')); }, 30000);
+                var id = 1e6 + (++rid), t = setTimeout(function () { delete reqs['p' + id]; no(new TypeError('Failed to fetch')); }, 120000);
                 reqs['p' + id] = function (d) { clearTimeout(t); if (d.b) ok({ b: d.b, s: 200 }); else if (d.error === 'missing') ok({ b: null, s: 404 }); else no(new TypeError('Failed to fetch')); };
                 try { W.parent.postMessage({ mypc: 1, type: 'usbfile', data: { rid: id, p: rel } }, '*'); } catch (e) { no(e); }
             });
