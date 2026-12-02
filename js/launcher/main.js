@@ -346,8 +346,17 @@ var App = (function () {
                     g.remote.version = info.version;
                     GameHost.loadingInfo();
                     GameHost.loadingStatus(label, 0);
-                    AppUsb.install(info, function (p) { GameHost.loadingStatus(label + '  ' + Math.round(p * 100) + '%', p); }, function (e) {
-                        if (e && e.code === 'nousb') { openNow(info.version); return done(true); }
+                    // a "zip": true app shows each step (fast update: check, copy, patch, unpack, verify...; GUIDE section 28)
+                    var lastSt = null;
+                    AppUsb.install(info, function (p, st) {
+                        var v = st && AppUsb.stepsView ? AppUsb.stepsView(st) : null;
+                        if (!v) return GameHost.loadingStatus(label + '  ' + Math.round(p * 100) + '%', p);
+                        lastSt = st;
+                        if (GameHost.loadingSteps) GameHost.loadingSteps(v.list);
+                        GameHost.loadingStatus(v.now + '  ' + Math.round(p * 100) + '%', p);
+                    }, function (e) {
+                        if (e && e.code === 'nousb') { if (GameHost.loadingSteps) GameHost.loadingSteps(null); openNow(info.version); return done(true); }
+                        if (!e && lastSt && GameHost.loadingSteps) GameHost.loadingSteps(AppUsb.stepsView(lastSt, true).list);
                         GameHost.loadingStatus(e ? I18n.t('auInstallFail') : I18n.t('auInstalled').replace('%v', info.version), 1, !e);
                         setTimeout(function () {
                             if (!e && mode === 'usb') return openInstalled(info.version);

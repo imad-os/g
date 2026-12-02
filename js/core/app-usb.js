@@ -21,6 +21,13 @@
  *   mypc-app.zip of the GitHub release v<version> (made by sdk/zip/mypc-zip.yml in the app's repository), or "zip": "<address>";
  *   downloaded to <id>/<key>.zip, unpacked into <id>/<key>/ (js/core/app-zip.js), then the pages and saved.json as always.
  *   No release / no zip for that version = saved file by file as before.
+ * Fast updates of "zip": true apps (owner request 2026-12-02, GUIDE section 28): the same release also has mypc-files.json (every
+ *   file's path, git sha, size) and mypc-patch-<old tree>.zip per recent version (only the files changed since it). An update builds
+ *   the new copy from the installed one: the unchanged files are copied on the drive, the patch is unpacked over them (or, without
+ *   a patch for this version, the changed files are downloaded one by one from raw.githubusercontent.com at the release's commit),
+ *   files no longer in the app are simply not carried over, every file is checked (there, right size), and the new file list is
+ *   saved with the copy (<key>/__mypc/files.json) for the next update. Anything off = the whole zip, as before. "delta": false = never.
+ *   The steps (plan / step / sp / sx) are shown on the start screen while the person waits (stepsView, main.js).
  *
  *   AppUsb.supported() / on() / setOn(v)            TV-wide switch arc_dev_appusb_on (default on), Control Panel > System
  *   AppUsb.init({ game })                             both pages (one tab runs it: lease)
@@ -36,6 +43,9 @@ var AppUsb = (function () {
     var KEY = 'arc_dev_appusb', ON = 'arc_dev_appusb_on', LEASE = 'arc_dev_appusb_lease';
     var ROOT = 'MyPC/Apps', OLD_ROOT = 'MyPC/apps', SAVED = 'saved.json', SDK_DIR = '__mypc';
     var PIECE = 4 * 1024 * 1024, PIECE_GAME = 1024 * 1024, MAX_BYTES = 1024 * 1024 * 1024, MAX_FILES = 4000;
+    var FILES_NAME = 'mypc-files.json', FILES = 'files.json', FAST_FILES = 300;
+    // codes that mean "try again later" (never the whole zip instead)
+    var SOFT = { network: 1, limit: 1, nousb: 1, gone: 1, offline: 1, stopped: 1, full: 1 };
     var RECHECK = 24 * 3600000, PROBE_MS = 4000, GET_MS = 10 * 60000, STALL_MS = 20000, RETRY = 10 * 60000;
     // never saved unless "offline" lists them: tools, tests, docs, sources of data, dot files, notes
     var SKIP = /^(node_modules|tests?|tools|docs|scripts|raw|bot_log|android[^/]*|\.github)\/|(^|\/)\.[^/]*$|(^|\/)\.[^/]*\/|\.(md|ps1|sh|bat|mjs)$|^(package(-lock)?\.json|LICENSE[^/]*|Makefile)$/i;
@@ -286,7 +296,7 @@ var AppUsb = (function () {
                 return zipSource(rec, m, gh, function (e4, z) {
                     if (e4) return cb(e4);
                     if (!z) { try { console.warn('[AppUsb] no zip for ' + (rec.v || '?') + ': saved file by file'); } catch (x) {} return byFiles(); }
-                    cb(null, { key: ver + '-z' + z.tag, zip: z, files: [], entry: entry, bytes: z.size * 2 });
+                    cb(null, { key: ver + '-z' + z.tag, zip: z, files: [], entry: entry, bytes: z.size * 2, delta: m.delta !== false });
                 });
             }
             byFiles();
@@ -333,9 +343,12 @@ var AppUsb = (function () {
         if (!repo || !rec.v) return later(function () { cb(null); });
         get('https://api.github.com/repos/' + repo + '/releases/tags/' + encodeURIComponent('v' + rec.v), 'json', null, function (e, r) {
             if (e) return cb(e.code === 'missing' ? null : e);
-            var a = (r && Array.isArray(r.assets) ? r.assets : []).filter(function (x) { return x && x.name === ZIP_NAME && x.state !== 'starter'; })[0];
-            if (!a || !a.browser_download_url || !(a.size > 0)) return cb(null);
-            cb(null, { url: a.browser_download_url, size: +a.size, tag: String(a.id || a.size).slice(-10) });
+            var all = (r && Array.isArray(r.assets) ? r.assets : []).filter(function (x) { return x && x.state !== 'starter' && x.browser_download_url; }), by = {};
+            all.forEach(function (x) { by[x.name] = { url: x.browser_download_url, size: +x.size || 0 }; });
+            var a = all.filter(function (x) { return x.name === ZIP_NAME; })[0];
+            if (!a || !(a.size > 0)) return cb(null);
+            // assets: the file list and the patches of fast updates (GUIDE section 28)
+            cb(null, { url: a.browser_download_url, size: +a.size, tag: String(a.id || a.size).slice(-10), repo: repo, assets: by });
         });
     }
 
@@ -413,7 +426,7 @@ var AppUsb = (function () {
             }
             kick(1000);
         }
-        set(id, { state: 'saving', err: '', done: 0, total: 0 });
+        set(id, { state: 'saving', err: '', done: 0, total: 0, plan: null, step: '', sp: 0, sx: null });
         UsbFs.drives(function (e0, ds) {
             if (job.stop) return end(err('stopped'));
             if (!ds || !ds.length) return end(err('nousb'));
@@ -437,10 +450,12 @@ var AppUsb = (function () {
                         if (e2) return end(e2);
                         if (old && old.key === fl.key && !legacy) { set(id, { state: 'saved', sv: r.v, q: 0, checked: Date.now(), drive: drive.name, done: fl.bytes, total: fl.bytes }); return end(null); }
                         if (drive.free && fl.bytes + 20 * 1048576 > drive.free) return end(err('full'));
-                        saveCopy(job, id, drive, appDir, fl, old ? { key: old.key, sha: old.sha, dir: oldDir } : null, function (e3) {
+                        saveCopy(job, id, drive, appDir, fl, old ? { key: old.key, sha: old.sha, dir: oldDir, v: old.v || '' } : null, function (e3) {
                             if (e3) return end(e3);
                             var s = { mypc: 1, id: id, name: r.name, v: r.v, key: fl.key, entry: fl.entry, url: r.url, at: Date.now(), n: fl.files.length, bytes: fl.unpacked || fl.bytes, sha: {} };
                             if (fl.zip) s.zip = fl.zip.url;
+                            if (fl.how) s.how = fl.how;
+                            if (fl.tree) s.tree = fl.tree;
                             if (old && old.key !== fl.key && !legacy) { s.prev = old.key; s.pv = old.v || ''; }
                             fl.files.forEach(function (f) { if (f.sha) s.sha[f.p] = f.sha; });
                             // switched to the new copy only now, when every file of it is on the drive
@@ -450,7 +465,7 @@ var AppUsb = (function () {
                                 // the version before stays as the way back (rollback); the one before that goes
                                 if (legacy) UsbFs.removeAny(oldDir, function () {});
                                 else if (old && old.prev && old.prev !== fl.key && old.prev !== old.key) rmdir(appDir + '/' + old.prev);
-                                set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: s.bytes, total: s.bytes, err: '', pv: s.pv || '' });
+                                set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: s.bytes, total: s.bytes, err: '', pv: s.pv || '', how: fl.how || '' });
                                 if (typeof Notify !== 'undefined' && !job.fast) Notify.show({ id: 'appusb', kind: 'ok', silent: gamePage, text: t('auDone').replace('%s', r.name || id).replace('%d', drive.name) });
                                 end(null);
                             });
@@ -463,15 +478,28 @@ var AppUsb = (function () {
     function t(k) { return typeof I18n !== 'undefined' ? I18n.t(k) : k; }
 
     function saveCopy(job, id, drive, appDir, fl, old, cb) {
-        var dir = appDir + '/' + fl.key, files = fl.files, html = [], i = 0, done = 0;
-        function progress(n) { done += n; set(id, { done: done, total: fl.bytes }); }
+        var dir = appDir + '/' + fl.key, files = fl.files, html = [], i = 0, done = 0, sd = 0, stot = 1;
+        // overall bytes (Control Panel) and the running step's own share (the start screen's steps)
+        function progress(n, stepOnly) {
+            if (!stepOnly) done += n;
+            sd += n;
+            set(id, { done: Math.min(done, fl.bytes), total: fl.bytes, sp: Math.min(1, sd / stot) });
+        }
+        var meter = {
+            plan: function (list, x) { var o = { plan: list.slice() }; if (x) o.sx = x; set(id, o); },
+            x: function (o) { var r0 = rec(id), sx = (r0 && r0.sx) || {}; for (var k in o) sx[k] = o[k]; set(id, { sx: sx }); },
+            begin: function (name, total) { sd = 0; stot = total > 0 ? total : 1; set(id, { step: name, sp: 0 }); },
+            add: progress
+        };
         // bytes of the piece on its way: the bar moves (and the start screen's no-progress limit starts again) while they come
         var lastTick = 0, cb0 = cb;
         cb = function (e) { onBytes = null; cb0(e); };
-        onBytes = function (loaded) { var now = Date.now(); if (now - lastTick < 500) return; lastTick = now; set(id, { done: Math.min(fl.bytes, done + loaded), total: fl.bytes }); };
+        onBytes = function (loaded) { var now = Date.now(); if (now - lastTick < 500) return; lastTick = now; set(id, { done: Math.min(fl.bytes, done + loaded), total: fl.bytes, sp: Math.min(1, (sd + loaded) / stot) }); };
         mkdirs(dir + '/' + SDK_DIR, function (e0) {
             if (e0) return cb(e0);
             if (fl.zip) return fromZip();
+            meter.plan(['files', 'ready'], { n: files.length, cs: fl.bytes });
+            meter.begin('files', fl.bytes);
             (function nextFile() {
                 if (job.stop) return cb(err('stopped'));
                 if (!online()) return cb(err('offline'));
@@ -483,13 +511,31 @@ var AppUsb = (function () {
                     gap(nextFile);
                 });
             })();
+            // "zip": true: an installed version is updated with only what changed (fast update, GUIDE section 28) when the release
+            // has the file list; anything off = the whole zip, as before
+            function fromZip() {
+                if (fl.delta && old && old.key && fl.zip.assets && fl.zip.assets[FILES_NAME] && typeof AppZip !== 'undefined') {
+                    return delta(job, dir, appDir, fl, old, meter, function (e, r) {
+                        if (!e && r) { html = r.html; return pages(); }
+                        if (e && SOFT[e.code]) return cb(e);                     // no internet, drive removed...: tried again later
+                        try { console.warn('[AppUsb] fast update of ' + id + ' not used (' + (e ? e.message || e.code : '?') + '): the whole zip'); } catch (x) {}
+                        done = 0; fl.bytes = fl.zip.size * 2;
+                        wholeZip(true);
+                    });
+                }
+                wholeZip();
+            }
             // the zip: downloaded next to the copy (<id>/<key>.zip, Range pieces, goes on after a stop), unpacked into it, removed;
             // then the pages are read back from the drive and get the same changes as below
-            function fromZip() {
+            function wholeZip(tried) {
                 var zp = appDir + '/' + fl.key + '.zip';
+                meter.x({ zs: fl.zip.size });
+                meter.plan((tried ? ['check'] : []).concat(['zip', 'unpack', 'ready']));
+                meter.begin('zip', fl.zip.size);
                 saveFile(job, '', appDir, { p: fl.key + '.zip', size: fl.zip.size, sha: '', url: fl.zip.url }, null, progress, function (e1) {
                     if (e1) return cb(e1);
                     if (job.stop) return cb(err('stopped'));
+                    meter.begin('unpack', fl.zip.size);
                     AppZip.extract(zp, dir, { entry: fl.entry, stop: function () { return job.stop; }, gap: gap, progress: progress }, function (e2, r) {
                         if (e2) {
                             // a broken zip is downloaded again next time
@@ -499,17 +545,20 @@ var AppUsb = (function () {
                         UsbFs.remove(zp, function () {});
                         fl.files = r.files.map(function (f) { return { p: f.p, size: f.size, sha: '' }; });
                         fl.unpacked = r.bytes;
+                        fl.how = 'zip';
                         html = fl.files.filter(function (f) { return /\.html?$/i.test(f.p); }).map(function (f) { return { p: f.p, size: 0, local: true }; });
-                        pages();
+                        keepList(dir, fl, r.files, pages);
                     });
                 });
             }
             // the pages last: the SDK <script> pointed at the copy saved here, scripts / styles from other sites saved too
             function pages() {
+                meter.begin('ready', html.length + 1);
                 get(sdkUrl(), 'text', null, function (e, sdk) {
                     if (e) return cb(e);
                     writeAll(dir + '/' + SDK_DIR + '/mypc-sdk.js', enc(sdk), function (e1) {
                         if (e1) return cb(e1);
+                        progress(1, true);
                         var k = 0, ext = 0;
                         (function nextPage() {
                             if (job.stop) return cb(err('stopped'));
@@ -529,7 +578,7 @@ var AppUsb = (function () {
                                     if (j >= outside.length) {
                                         var u8 = enc(text);
                                         return mkdirs(UsbFs.parent(dir + '/' + safePath(f.p)), function () {
-                                            writeAll(dir + '/' + safePath(f.p), u8, function (e3) { if (e3) return cb(e3); progress(Math.max(0, f.size)); gap(nextPage); });
+                                            writeAll(dir + '/' + safePath(f.p), u8, function (e3) { if (e3) return cb(e3); done += Math.max(0, f.size); progress(1, true); gap(nextPage); });
                                         });
                                     }
                                     var u = outside[j++], name = 'ext' + (++ext) + (/\.css(\?|$)/i.test(u) ? '.css' : '.js');
@@ -546,6 +595,167 @@ var AppUsb = (function () {
                     });
                 });
             }
+        });
+    }
+    /* ---------------- fast updates (owner request 2026-12-02, GUIDE section 28) ---------------- */
+    function getList(url, cb) {
+        get(url, 'json', null, function (e, j) {
+            if (e) return cb(e);
+            if (!j || j.mypc !== 1 || !j.tree || !j.files || typeof j.files !== 'object') return cb(err('bad', 'Not a file list: ' + url));
+            cb(null, j);
+        });
+    }
+    // the whole zip just unpacked: its file list saved with the copy, only when it is the list of exactly these files
+    function keepList(dir, fl, unpacked, cb) {
+        var a = fl.zip.assets && fl.zip.assets[FILES_NAME];
+        if (!a) return cb();
+        getList(a.url, function (e, j) {
+            if (e) return cb();
+            var by = {};
+            unpacked.forEach(function (f) { by[f.p] = f.size; });
+            var ps = Object.keys(j.files);
+            if (ps.length !== unpacked.length || ps.some(function (p) { return by[p] !== +j.files[p][1]; })) {
+                try { console.warn('[AppUsb] the file list does not match the zip: not kept'); } catch (x) {}
+                return cb();
+            }
+            fl.tree = j.tree;
+            writeAll(dir + '/' + SDK_DIR + '/' + FILES, enc(JSON.stringify(j)), function () { cb(); });
+        });
+    }
+    // the file list of the installed copy: saved with it, else the one of its release on GitHub (a copy saved before fast updates)
+    function installedList(fl, old, cb) {
+        readAll(old.dir + '/' + old.key + '/' + SDK_DIR + '/' + FILES, function (e, u8) {
+            var j = null;
+            if (!e) { try { j = JSON.parse(dec(u8)); } catch (x) {} }
+            if (j && j.mypc === 1 && j.tree && j.files) return cb(j);
+            if (!fl.zip.repo || !old.v) return cb(null);
+            get('https://api.github.com/repos/' + fl.zip.repo + '/releases/tags/' + encodeURIComponent('v' + old.v), 'json', null, function (e2, r) {
+                var a = !e2 && r && Array.isArray(r.assets) && r.assets.filter(function (x) { return x && x.name === FILES_NAME && x.browser_download_url; })[0];
+                if (!a) return cb(null);
+                getList(a.browser_download_url, function (e3, j3) { cb(e3 ? null : j3); });
+            });
+        });
+    }
+    // the new copy <dir> from the installed one: check -> copy the unchanged files on the drive -> the patch (download + unpack)
+    // or the changed files one by one -> check every file -> its file list saved. cb(err) = the whole zip instead (or later, SOFT)
+    function delta(job, dir, appDir, fl, old, meter, cb) {
+        var oldDir = old.dir + '/' + old.key, made = {};
+        meter.plan(['check'], { o: old.v || '' });
+        meter.begin('check', 1);
+        getList(fl.zip.assets[FILES_NAME].url, function (e, nw) {
+            if (e) return cb(e);
+            installedList(fl, old, function (inst) {
+                if (job.stop) return cb(err('stopped'));
+                if (!inst) return cb(err('missing', 'No file list of the installed version'));
+                var keep = [], change = [], keepB = 0, changeB = 0, gone = 0, p;
+                for (p in nw.files) {
+                    var f = nw.files[p], o = inst.files[p];
+                    if (!Array.isArray(f) || !p || p.length > 400 || /(^|\/)\.\.?(\/|$)/.test(p)) return cb(err('bad', 'Bad name in the file list: ' + p));
+                    if (o && o[0] === f[0]) { keep.push(p); keepB += +f[1] || 0; } else { change.push(p); changeB += +f[1] || 0; }
+                }
+                for (p in inst.files) if (!nw.files[p]) gone++;
+                var pt = inst.tree !== nw.tree && nw.patches && nw.patches[inst.tree], pa = pt && pt.name && fl.zip.assets[pt.name];
+                var how = !change.length ? 'copy' : pa ? 'patch'
+                        : change.length <= FAST_FILES && changeB <= (keepB + changeB) / 2 && fl.zip.repo && /^[0-9a-f]{40}$/.test(nw.commit || '') ? 'files' : '';
+                meter.x({ c: change.length, d: gone, k: keep.length, ps: pa ? pa.size : 0, n: change.length, cs: changeB });
+                meter.add(1, true);
+                if (!how) return cb(err('missing', change.length + ' files changed (' + changeB + ' bytes) and no patch from ' + inst.tree.slice(0, 7)));
+                meter.plan(['check', 'copy'].concat(how === 'patch' ? ['patch', 'unzip'] : how === 'files' ? ['files'] : [], ['verify', 'ready']));
+                fl.bytes = keepB + (pa ? pa.size * 2 : changeB) + 1;
+                function dirOf(q, fn) {
+                    var d = UsbFs.parent(dir + '/' + safePath(q));
+                    if (made[d]) return fn(null);
+                    mkdirs(d, function (e1) { if (!e1) made[d] = 1; fn(e1); });
+                }
+                // 1. the unchanged files, copied on the drive from the installed version (files no longer in the app are left out)
+                meter.begin('copy', keepB);
+                var i = 0;
+                (function nx() {
+                    if (job.stop) return cb(err('stopped'));
+                    if (i >= keep.length) return apply();
+                    var q = keep[i++];
+                    dirOf(q, function (e1) {
+                        if (e1) return cb(e1);
+                        copyOnDrive(oldDir + '/' + safePath(q), dir + '/' + safePath(q), function (e2) {
+                            if (e2) return cb(err('missing', 'Not copied from the installed version: ' + q + ' (' + (e2.message || e2.code) + ')'));
+                            meter.add(+nw.files[q][1] || 0);
+                            if (i % 25) later(nx); else gap(nx);
+                        });
+                    });
+                })();
+                // 2. what changed
+                function apply() {
+                    if (how === 'copy') return verify();
+                    if (how === 'files') {
+                        var base = 'https://raw.githubusercontent.com/' + fl.zip.repo + '/' + nw.commit + '/' + (nw.dir ? String(nw.dir).split('/').filter(Boolean).map(encodeURIComponent).join('/') + '/' : ''), k = 0;
+                        meter.begin('files', changeB);
+                        return (function nf() {
+                            if (job.stop) return cb(err('stopped'));
+                            if (k >= change.length) return verify();
+                            var q = change[k++];
+                            dirOf(q, function (e1) {
+                                if (e1) return cb(e1);
+                                saveFile(job, base, dir, { p: q, size: +nw.files[q][1] || 0, sha: '' }, null, meter.add, function (e3) { if (e3) return cb(e3); gap(nf); });
+                            });
+                        })();
+                    }
+                    var zp = appDir + '/' + fl.key + '.patch.zip';
+                    meter.begin('patch', pa.size);
+                    saveFile(job, '', appDir, { p: fl.key + '.patch.zip', size: pa.size, sha: '', url: pa.url }, null, meter.add, function (e4) {
+                        if (e4) return cb(e4);
+                        if (job.stop) return cb(err('stopped'));
+                        meter.begin('unzip', pa.size);
+                        AppZip.extract(zp, dir, { keepPrefix: true, stop: function () { return job.stop; }, gap: gap, progress: meter.add }, function (e5) {
+                            if (e5 && e5.code === 'stopped') return cb(e5);
+                            UsbFs.remove(zp, function () {});
+                            if (e5) return cb(e5.code === 'bad' || e5.code === 'too-big' ? err('bad', 'Patch: ' + (e5.message || e5.code)) : e5);
+                            readAll(dir + '/mypc-patch.json', function (e6, u8) {
+                                var pj = null;
+                                if (!e6) { try { pj = JSON.parse(dec(u8)); } catch (x) {} }
+                                UsbFs.remove(dir + '/mypc-patch.json', function () {
+                                    if (!pj || pj.from !== inst.tree || pj.to !== nw.tree) return cb(err('bad', 'The patch is not the one for this version'));
+                                    verify();
+                                });
+                            });
+                        });
+                    });
+                }
+                // 3. every file of the new version there, with its size (pages excepted: My PC changes them in the copy)
+                function verify() {
+                    var sizes = {}, dirs = [''], any = false, isDir = {};
+                    // the folders of the new version (a folder with a dot in its name is listed as a file by UsbFs.list)
+                    for (var q0 in nw.files) { var parts = safePath(q0).split('/'); for (var j = 1; j < parts.length; j++) isDir[parts.slice(0, j).join('/')] = 1; }
+                    meter.begin('verify', keep.length + change.length);
+                    (function walk() {
+                        if (job.stop) return cb(err('stopped'));
+                        if (!dirs.length) return check();
+                        var rel = dirs.shift();
+                        UsbFs.list(dir + (rel ? '/' + rel : ''), function (e7, items) {
+                            if (e7) return cb(e7);
+                            var n = 0;
+                            (items || []).forEach(function (x) { var r2 = (rel ? rel + '/' : '') + x.name; if (x.dir || isDir[r2]) dirs.push(r2); else { sizes[r2] = +x.size || 0; if (x.size) any = true; n++; } });
+                            meter.add(n, true);
+                            later(walk);
+                        });
+                    })();
+                    function check() {
+                        var all = 0;
+                        for (var q in nw.files) {
+                            var sz = sizes[safePath(q)], want = +nw.files[q][1] || 0;
+                            all += want;
+                            if (sz === undefined) return cb(err('bad', 'Missing after the update: ' + q));
+                            // a drive that does not tell sizes in its folder list: only "there" is checked
+                            if (any && !/\.html?$/i.test(q) && sz !== want) return cb(err('bad', 'Wrong size after the update: ' + q + ' (' + sz + ', not ' + want + ')'));
+                        }
+                        writeAll(dir + '/' + SDK_DIR + '/' + FILES, enc(JSON.stringify(nw)), function (e8) {
+                            if (e8) return cb(e8);
+                            fl.how = how; fl.tree = nw.tree; fl.unpacked = all;
+                            fl.files = Object.keys(nw.files).map(function (q) { return { p: q, size: +nw.files[q][1] || 0, sha: '' }; });
+                            cb(null, { html: fl.files.filter(function (f) { return /\.html?$/i.test(f.p); }).map(function (f) { return { p: f.p, size: 0, local: true }; }) });
+                        });
+                    }
+                }
+            });
         });
     }
     function sdkUrl() {
@@ -628,13 +838,31 @@ var AppUsb = (function () {
             function watch() {
                 var r = rec(a.id);
                 if (finished || !r) return;
-                if (r.total) prog(Math.min(0.99, r.done / r.total));
+                if (r.plan && r.plan.length && r.step) prog(Math.min(0.99, r.sp || 0), { plan: r.plan, step: r.step, sx: r.sx || {} });
+                else if (r.total) prog(Math.min(0.99, r.done / r.total));
                 if (r.state === 'saved' && r.sv === (a.version || '')) { finished = true; fastId = null; fns = fns.filter(function (f) { return f !== watch; }); prog(1); cb(null); }
                 else if (r.state === 'error' || r.state === 'wait') { finished = true; fastId = null; fns = fns.filter(function (f) { return f !== watch; }); cb(err(r.err || 'error')); }
             }
             fns.push(watch);
             (function waitFree() { if (run && run.id !== a.id) return setTimeout(waitFree, 200); kick(0); })();
         });
+    }
+
+    // the steps of an install for the start screen: { now: text of the running step, list: [{ text, state: done | now | todo }] }
+    function size1(n) { n = +n || 0; return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB'; }
+    function stepText(name, x, fin) {
+        x = x || {};
+        var k = name === 'check' && fin && x.c !== undefined ? 'auStep_checked' : 'auStep_' + name;
+        return t(k).replace('%o', x.o || '?').replace('%c', x.c || 0).replace('%d', x.d || 0).replace('%k', x.k || 0).replace('%n', x.n || 0)
+            .replace('%s', size1(name === 'patch' ? x.ps : name === 'zip' ? x.zs : x.cs));
+    }
+    function stepsView(st, allDone) {
+        if (!st || !st.plan) return null;
+        var cur = st.plan.indexOf(st.step), list = st.plan.map(function (n, i) {
+            var state = allDone || i < cur ? 'done' : i === cur ? 'now' : 'todo';
+            return { name: n, text: stepText(n, st.sx, state === 'done'), state: state };
+        });
+        return { now: cur >= 0 ? list[cur].text : '', n: cur + 1, of: list.length, list: list };
     }
 
     function init(o) {
@@ -673,6 +901,6 @@ var AppUsb = (function () {
 
     return { failed: failed, setFailed: setFailed, clearFailed: clearFailed, supported: supported, on: on, setOn: setOn, init: init, want: want, refresh: refresh, has: has, size: size, installed: installed, install: install, pick: pick, find: find, readFile: readFile,
              list: list, remove: remove, onChange: function (fn) { fns.push(fn); }, offChange: function (fn) { fns = fns.filter(function (f) { return f !== fn; }); },
-             probe: probe, migrate: migrate, ROOT: ROOT, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
+             probe: probe, migrate: migrate, stepsView: stepsView, ROOT: ROOT, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
 })();
 if (typeof module !== 'undefined') module.exports = AppUsb;
