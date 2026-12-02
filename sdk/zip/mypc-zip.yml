@@ -1,6 +1,9 @@
 # My PC: puts the WHOLE app in one zip (mypc-app.zip) and attaches it to the GitHub release v<version>.
 # With "zip": true in mypc-app.json, a TV with a USB drive downloads this one zip instead of the files one by one
-# (much faster for big games). Guide: https://imad-os.github.io/g/sdk/GUIDE.md, section 27.
+# (much faster for big games). Guide: https://imad-os.github.io/g/sdk/GUIDE.md, sections 27 and 28.
+# Fast updates (section 28): the release also gets the list of the app's files (mypc-files.json: path, git sha, size) and
+# one small patch per recent version (mypc-patch-<tree>.zip: only the files that changed since that version), so a TV
+# that has an older version installed downloads only what changed.
 #
 # Copy this file, unchanged, to .github/workflows/mypc-zip.yml in your app's repository. Nothing to set up:
 # it runs on every push to main (and by hand: Actions > My PC zip > Run workflow).
@@ -46,10 +49,10 @@ jobs:
           tag="v$ver"
           tree=$(git rev-parse "HEAD:$( [ "$dir" = . ] && echo '' || echo "$dir" )")
 
-          # same files as the zip already in this release: nothing to do (TVs do not download it again)
+          # same files as the zip already in this release, with its file list: nothing to do (TVs do not download it again)
           if gh release view "$tag" --json body,assets -q '.body + " " + ([.assets[].name] | join(" "))' > rel.txt 2>/dev/null; then
-            if grep -q "mypc-tree: $tree" rel.txt && grep -q "mypc-app.zip" rel.txt; then
-              echo "Release $tag already has the zip of these files ($tree)."; exit 0
+            if grep -q "mypc-tree: $tree" rel.txt && grep -q "mypc-app.zip" rel.txt && grep -q "mypc-files.json" rel.txt; then
+              echo "Release $tag already has the zip and the file list of these files ($tree)."; exit 0
             fi
             exists=1
           else
@@ -64,12 +67,79 @@ jobs:
           [ "$size" -lt 2000000000 ] || { echo "::error::The zip is over 2 GB"; exit 1; }
           unzip -l mypc-app.zip | grep -q " $(jq -r '.entry // "index.html"' "$dir/mypc-app.json")\$" || echo "::warning::The entry page is not at the top of the zip."
 
-          notes="The whole app for My PC (\"zip\": true). Made by .github/workflows/mypc-zip.yml from commit $GITHUB_SHA.
+          # fast updates (GUIDE section 28): the file lists of the newest releases (this one's own too: the same version zipped
+          # again), then mypc-files.json of this version and one patch zip per older version (only what changed)
+          W="$RUNNER_TEMP/mypc"; rm -rf "$W"; mkdir -p "$W/old" "$W/out"
+          gh api "repos/$GITHUB_REPOSITORY/releases?per_page=40" \
+            --jq '.[] | select(.draft | not) | select([.assets[].name] | index("mypc-files.json")) | .tag_name' > "$W/tags.txt" 2>/dev/null || true
+          i=0
+          while read -r t; do
+            [ -n "$t" ] || continue
+            i=$((i + 1)); [ "$i" -le 20 ] || break
+            gh release download "$t" -p mypc-files.json -O "$W/old/$(printf %03d $i).json" 2>/dev/null || echo "No file list in $t"
+          done < "$W/tags.txt"
+          cat > "$W/delta.mjs" <<'MYPC_DELTA'
+          // MYPC-DELTA-BEGIN (kept runnable on its own: My PC's tests run this exact script)
+          // env: APP_DIR, VER, COMMIT, OLD (folder of older mypc-files.json, newest first by name), OUT, KEEP (versions, default 10)
+          import { execFileSync } from 'node:child_process';
+          import fs from 'node:fs';
+          import path from 'node:path';
+          const dir = process.env.APP_DIR || '.', OUT = process.env.OUT, OLD = process.env.OLD, KEEP = +(process.env.KEEP || 10);
+          const git = (...a) => execFileSync('git', a, { maxBuffer: 1 << 28 });
+          const treeish = dir === '.' ? 'HEAD' : 'HEAD:' + dir;
+          const tree = git('rev-parse', treeish + '^{tree}').toString().trim();
+          // the same files as the zip: no dot files / folders, nothing of git's, no older zip
+          const skip = (p) => /(^|\/)\./.test(p) || /^__MACOSX\//.test(p) || p === 'mypc-app.zip';
+          const files = {};
+          let total = 0;
+          for (const line of git('ls-tree', '-r', '-l', '-z', treeish).toString().split('\0')) {
+            const m = /^(\d+) blob ([0-9a-f]{40}) +(\d+)\t(.+)$/s.exec(line);
+            if (!m || m[1] === '120000' || skip(m[4])) continue;
+            files[m[4]] = [m[2], +m[3]];
+            total += +m[3];
+          }
+          const list = { mypc: 1, v: process.env.VER, tree, commit: process.env.COMMIT || git('rev-parse', 'HEAD').toString().trim(),
+                         dir: dir === '.' ? '' : dir.replace(/\/+$/, ''), n: Object.keys(files).length, bytes: total, patches: {}, files };
+          const seen = new Set([tree]);
+          const olds = fs.existsSync(OLD || '') ? fs.readdirSync(OLD).filter((f) => f.endsWith('.json')).sort() : [];
+          for (const f of olds) {
+            if (Object.keys(list.patches).length >= KEEP) break;
+            let o;
+            try { o = JSON.parse(fs.readFileSync(path.join(OLD, f), 'utf8')); } catch (e) { continue; }
+            if (!o || o.mypc !== 1 || !o.tree || !o.files || seen.has(o.tree)) continue;
+            seen.add(o.tree);
+            const changed = Object.keys(files).filter((p) => !o.files[p] || o.files[p][0] !== files[p][0]);
+            const gone = Object.keys(o.files).filter((p) => !files[p]);
+            const bytes = changed.reduce((s, p) => s + files[p][1], 0);
+            // most of the app changed: the TV downloads the whole zip instead
+            if (bytes > total * 0.6) { console.log(`${o.v} (${o.tree.slice(0, 7)}): ${changed.length} files changed, ${bytes} bytes: no patch, the whole zip`); continue; }
+            const name = 'mypc-patch-' + o.tree.slice(0, 12) + '.zip', zp = path.join(OUT, name);
+            const meta = path.join(OUT, 'meta'); fs.mkdirSync(meta, { recursive: true });
+            fs.writeFileSync(path.join(meta, 'mypc-patch.json'), JSON.stringify({ mypc: 1, from: o.tree, fromV: o.v, to: tree, v: list.v, files: changed, removed: gone }));
+            if (changed.length) execFileSync('zip', ['-X', '-9', '-q', '-@', zp], { cwd: dir, input: changed.join('\n') + '\n' });
+            execFileSync('zip', ['-X', '-q', '-j', zp, path.join(meta, 'mypc-patch.json')]);
+            list.patches[o.tree] = { v: o.v, name, size: fs.statSync(zp).size, n: changed.length, bytes, removed: gone.length };
+            console.log(`${o.v} -> ${list.v}: ${name}, ${changed.length} changed + ${gone.length} removed files, ${fs.statSync(zp).size} bytes`);
+          }
+          fs.rmSync(path.join(OUT, 'meta'), { recursive: true, force: true });
+          fs.writeFileSync(path.join(OUT, 'mypc-files.json'), JSON.stringify(list));
+          console.log(`mypc-files.json: ${list.n} files, ${total} bytes, ${Object.keys(list.patches).length} patches`);
+          // MYPC-DELTA-END
+          MYPC_DELTA
+          APP_DIR="$dir" VER="$ver" COMMIT="$GITHUB_SHA" OLD="$W/old" OUT="$W/out" node "$W/delta.mjs"
+
+          notes="The whole app for My PC (\"zip\": true), its file list and patches from older versions. Made by .github/workflows/mypc-zip.yml from commit $GITHUB_SHA.
           mypc-tree: $tree"
           if [ "$exists" = 1 ]; then
             gh release upload "$tag" mypc-app.zip --clobber
-            gh release edit "$tag" --notes "$notes"
           else
             gh release create "$tag" mypc-app.zip --title "$tag" --notes "$notes" --target "$GITHUB_SHA"
           fi
+          # patches first, the file list last (a TV that reads the list finds its patch); patches made for older files go
+          for p in "$W"/out/mypc-patch-*.zip; do [ -e "$p" ] && gh release upload "$tag" "$p" --clobber; done
+          for a in $(gh release view "$tag" --json assets -q '.assets[].name' | grep '^mypc-patch-.*\.zip$' || true); do
+            [ -e "$W/out/$a" ] || gh release delete-asset "$tag" "$a" -y
+          done
+          gh release upload "$tag" "$W/out/mypc-files.json" --clobber
+          gh release edit "$tag" --notes "$notes"
           echo "Release $tag: https://github.com/$GITHUB_REPOSITORY/releases/tag/$tag"

@@ -1908,6 +1908,7 @@ has `mypc-app.zip` (repository > Releases).
   saved file by file as before. Nothing breaks; it is only slower.
 - Online, the app still opens from your site unless the player installed it (section 10, "Opens from"); `"zip"` only
   changes how the USB copy is downloaded.
+- **Updates** download only what changed (section 28), with the same workflow.
 
 ### Zip rules (the workflow already follows them; for a zip made another way)
 
@@ -1918,3 +1919,67 @@ has `mypc-app.zip` (repository > Releases).
   and `__MACOSX/` are left out.
 
 My PC side: `js/core/app-usb.js` (`zipSource`, `fromZip`), `js/core/app-zip.js` (`AppZip`). Tests: `MYPC_ONLY=appzip`.
+
+## 28. Fast updates for big apps: only what changed (`"zip": true`, My PC build 209, TV only)
+
+A big game (80 MB, 2000 files) usually changes a few files per version, and players often skip versions. With section 27's
+workflow, every release also carries:
+
+- **`mypc-files.json`**: the list of every file of that version (path, git sha, size), with the commit and the folder;
+- **`mypc-patch-<tree>.zip`**, one per recent version (the last **10** releases that have a `mypc-files.json`): only the files
+  that changed or were added since that version, straight to the new one (1.1.5 -> 1.2.5 is ONE patch, not ten), plus
+  `mypc-patch.json` (the two versions, the changed and the removed files). A version where more than 60% of the bytes changed
+  gets no patch: the whole zip is as fast.
+
+Everything is made by GitHub when you publish (nothing runs on the TV but the update itself, and the TV never waits on GitHub).
+
+**For an AI assistant: to turn this on for an app, do section 27 (steps 1 to 5) with the CURRENT
+`https://raw.githubusercontent.com/imad-os/g/main/sdk/zip/mypc-zip.yml`** (an app that copied it before build 209 copies it
+again: the old one makes no file list). Nothing else changes in the app. Check: the release `v<version>` lists `mypc-app.zip`
+and `mypc-files.json`; from the second version on also `mypc-patch-....zip` files (the workflow's log lists each patch).
+
+### Does it need `"zip": true`?
+
+**Yes**, and that is all it needs: it is ON by default for every `"zip": true` app whose release has `mypc-files.json`.
+- `"zip": true` + this workflow: the first install is the whole zip, every update only what changed.
+- `"zip": true` + an older copy of the workflow (no `mypc-files.json`): every update is the whole zip, as before.
+- `"delta": false` in `mypc-app.json` (with `"zip": true`): never patched, always the whole zip.
+- **No `"zip"`**: nothing changes. Those apps are already updated file by file, and files with the same git sha are copied on
+  the drive, not downloaded again (section 22).
+- `"zip": "<address>"` (your own zip address): no patches (only GitHub releases have them).
+
+### What the TV does
+
+When a player has version A installed on a USB drive and opens the app (or the App updates setting installs it by itself):
+
+1. **Checks what changed**: reads the new `mypc-files.json` and the installed version's own list (kept with the copy as
+   `<copy>/__mypc/files.json` since build 209; a copy installed earlier uses its release's `mypc-files.json` from GitHub).
+2. **Keeps the files that did not change**: copies them on the drive into the new version's folder (no download).
+   Files the new version no longer has are simply not copied.
+3. **The changes**: downloads the patch from A (small) and unpacks it over them, checking each file (size + CRC-32).
+   No patch for A (A is older than the 10 newest versions, or the patch is missing): the changed files are downloaded one by one
+   from `raw.githubusercontent.com/<repo>/<commit>/` (exactly the release's commit), as long as there are 300 or fewer and they
+   are at most half of the app; else the **whole zip** (section 27).
+4. **Checks every file is in place** with its size, then saves the new list next to the copy and switches to it (`saved.json`),
+   as always. The version before stays for a rollback.
+
+Anything that does not fit (no list of the installed version, a patch for other files, a file missing or of the wrong size
+after the update) = the whole zip, as before. A lost connection or a removed drive = tried again later (nothing switches to a
+half-made copy). There is no hashing of your 80 MB on the TV: the list's sizes and the zip's own checksums do the checking.
+
+**The start screen shows each step** while the player waits ("Checking what changed since version 1.1.5", "Keeping the 1980
+files that did not change", "Downloading the changes (3.2 MB)", "Unpacking the changes", "Checking that every file is in place",
+"Getting it ready to open"), ticked one by one, with the running step's % in the status line. A first install shows "Downloading
+the whole app", "Unpacking the app".
+
+### Rules
+
+- Keep publishing as section 27 says: bump `version`, push to `main`. Pushing changes WITHOUT a new version still works: the
+  release is zipped again, its list replaced, and patches are made from the previous files of the same version too.
+- Do not delete old releases: their `mypc-files.json` are what the next patches are made from (only the newest 10 are read).
+- A patch is made only for a version whose release has a `mypc-files.json`, so patches start from the second version published
+  with this workflow.
+
+My PC side: `js/core/app-usb.js` (`delta`, `stepsView`), `js/core/app-zip.js` (`keepPrefix`), the start screen's steps
+`GameHost.loadingSteps`. The workflow's script sits between `MYPC-DELTA-BEGIN` / `END` in `sdk/zip/mypc-zip.yml` (My PC's test runs
+it on real git commits). Tests: `MYPC_ONLY=appdelta` (section 61).

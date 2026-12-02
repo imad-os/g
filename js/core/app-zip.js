@@ -10,7 +10,8 @@
  * folder is dropped, so the app's entry ends at the top of the copy.
  *
  *   AppZip.entries(zipPath, cb(err, { list: [{ p, method, csize, size, crc, at, flags }], prefix }))
- *   AppZip.extract(zipPath, destDir, { entry, stop(), gap(fn), progress(n compressed bytes) }, cb(err, { files: [{ p, size }], bytes }))
+ *   AppZip.extract(zipPath, destDir, { entry, stop(), gap(fn), progress(n compressed bytes), keepPrefix }, cb(err, { files: [{ p, size }], bytes }))
+ *     keepPrefix: names kept exactly as zipped (a patch of fast updates: its files may all sit in one folder, js/...)
  *   AppZip.crc32(u8, crc?) */
 var AppZip = (function () {
     'use strict';
@@ -58,7 +59,7 @@ var AppZip = (function () {
         return n;
     }
 
-    async function listOf(zipPath) {
+    async function listOf(zipPath, keepPrefix) {
         var total = await size(zipPath);
         if (total < 22) throw err('bad', 'Not a zip file.');
         var tail = Math.min(total, 22 + 65535), b = await read(zipPath, total - tail, tail), at = -1;
@@ -88,7 +89,7 @@ var AppZip = (function () {
         }
         // the zipped folder itself ("quest/index.html", "quest/js/..."): its name is dropped
         var prefix = '';
-        if (list.length) {
+        if (list.length && !keepPrefix) {
             var first = list[0].p.split('/')[0] + '/';
             if (list[0].p.indexOf('/') > 0 && list.every(function (f) { return f.p.indexOf(first) === 0; })) prefix = first;
         }
@@ -166,7 +167,7 @@ var AppZip = (function () {
             progress: opts && opts.progress || function () {}
         };
         (async function () {
-            var z = await listOf(zipPath);
+            var z = await listOf(zipPath, !!(opts && opts.keepPrefix));
             var entry = opts && opts.entry;
             if (entry && !z.list.some(function (f) { return f.p === entry; })) throw err('bad', 'The zip has no ' + entry + ' at its top (zip the app\'s root folder).');
             await mkdirs(destDir);

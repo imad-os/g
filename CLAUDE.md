@@ -505,6 +505,15 @@
   pages / saved.json as always. No release or no zip = file by file (unchanged). The app's workflow is `sdk/zip/mypc-zip.yml` (zips the WHOLE
   folder with mypc-app.json: root, else docs/; release v<version>, `mypc-tree:` in the notes = skip when unchanged). GUIDE.md section 27.
   Tests: `MYPC_ONLY=appzip` (section 60; the release redirect is a real local server, routes do not see redirected requests).
+- **Fast updates of big apps (owner request 2026-12-02, build 209)**: the same workflow also attaches `mypc-files.json` (path, git sha,
+  size, commit, dir) and `mypc-patch-<old tree 12>.zip` from each of the last 10 versions (only changed / added files + `mypc-patch.json`;
+  none when > 60% changed). `AppUsb` `delta()` for a `"zip": true` app with an installed copy: unchanged files copied on the drive into
+  the new key folder, the patch unpacked over them (`AppZip` `keepPrefix`), or <= 300 changed files from raw.githubusercontent at the
+  commit, removed files never copied, every file checked by size (`UsbFs.list`), new list saved as `<copy>/__mypc/files.json`; anything
+  off = the whole zip, SOFT codes (network, drive gone...) = later. `"delta": false` = never. Steps (`plan` / `step` / `sp` / `sx` in
+  `arc_dev_appusb`, `AppUsb.stepsView`) shown on the start screen (`GameHost.loadingSteps`, `#game-loading-steps`). GUIDE.md section 28.
+  Tests: `MYPC_ONLY=appdelta` (section 61, runs the workflow's own script between `MYPC-DELTA-BEGIN` / `END` on real git commits).
+  Not proven on a real TV yet (copyFile of ~2000 files, UsbFs.list sizes).
 - **Speech to text (API 24, owner request 2026-11-20)**: `js/core/stt.js` (`Stt`) + strings `js/core/i18n-stt.js` (keep `sttPrivacy` true),
   Control Panel > **Speech to text** (page `speech`, per profile key `stt` { on (off by default), lang auto / en / fr / es / ar, engine auto / ai }, Try it).
   Engines: the phone's own recognizer (Buttons mode phone whose hello has `caps.sr`: Chrome on a phone; protocol `stt` / `sr` in controllers.js +

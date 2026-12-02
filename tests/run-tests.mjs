@@ -405,6 +405,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appzip') { await appZipTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'appdelta') { await appDeltaTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'files') { await appFilesTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'musicapi') { await musicApiTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'open') { await openTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4486,6 +4487,8 @@ async function main() {
     await musicApiTests(browser, base);
     await appUsbTests(browser, base);
     await appFilesTests(browser, base);
+    await appZipTests(browser, base);
+    await appDeltaTests(browser, base);
     await sttTests(browser, base);
     await drivePhoneTests(browser, base);
     await calendarTests(browser, base);
@@ -9681,6 +9684,220 @@ async function appZipTests(browser, base) {
         'a broken zip (wrong checksum) never becomes the copy, and is removed to be downloaded again ' + JSON.stringify([b1.rec.state, b1.rec.msg, b1.inApp]));
     await page.context().close();
     relSrv.close();
+}
+
+// 61. Fast updates of big apps (owner request 2026-12-02, GUIDE section 28): the release workflow's own script (sdk/zip/mypc-zip.yml,
+// run here on real git commits) makes mypc-files.json + one patch per older version; the TV builds the new copy from the installed
+// one: unchanged files copied on the drive, the patch unpacked over them (or the changed files one by one from raw.githubusercontent),
+// removed files left out, every file checked; anything off = the whole zip. The start screen shows each step. MYPC_ONLY=appdelta.
+function deltaScript() {
+    const yml = fs.readFileSync(path.join(ROOT, 'sdk', 'zip', 'mypc-zip.yml'), 'utf8').split('\n');
+    const a = yml.findIndex((l) => /MYPC-DELTA-BEGIN/.test(l)), b = yml.findIndex((l) => /MYPC-DELTA-END/.test(l));
+    const ind = /^ */.exec(yml[a])[0].length;
+    return yml.slice(a, b + 1).map((l) => l.slice(ind)).join('\n');
+}
+async function appDeltaTests(browser, base) {
+    console.log('61. Fast updates: file list + patches made by the release workflow; the TV copies what did not change, unpacks the patch, checks every file; steps on the start screen');
+    const D = '/opt/media/USBDriveA1', SITE = 'https://tester.github.io/', W = fs.mkdtempSync(path.join(os.tmpdir(), 'mypc-delta-'));
+    const repo = path.join(W, 'repo'), script = path.join(W, 'delta.mjs');
+    fs.mkdirSync(repo);
+    fs.writeFileSync(script, deltaScript());
+    const git = (...a) => execFileSync('git', a, { cwd: repo }).toString();
+    git('init', '-q'); git('config', 'user.email', 't@t'); git('config', 'user.name', 't');
+    const put = (p, d) => { fs.mkdirSync(path.dirname(path.join(repo, p)), { recursive: true }); fs.writeFileSync(path.join(repo, p), d); };
+    const html = '<!doctype html><meta charset=utf-8><title>Big</title><script src="https://imad-os.github.io/g/sdk/mypc-sdk.js"></script><script src="js/game.js"></script>';
+    const manifest = (v) => JSON.stringify({ mypc: 1, id: 'bigd', name: 'Big Drive', type: 'game', entry: 'index.html', version: v, zip: true });
+    const big = Buffer.alloc(3 * 1024 * 1024 + 11); for (let i = 0; i < big.length; i++) big[i] = (i * 2654435761 >>> 11) & 255;
+    put('index.html', html); put('mypc-app.json', manifest('1.0.0')); put('js/game.js', 'let v = 1;\n'.repeat(5000)); put('js/util.js', 'u1');
+    put('assets/big.bin', big); put('assets/old.txt', 'goes away'); put('levels/one.json', '{"n":1}'); put('.nojekyll', ''); put('jquery.ui/x.js', 'x');
+    for (let i = 0; i < 40; i++) put('data/f' + i + '.json', JSON.stringify({ i }));
+    const rels = {};
+    const release = (v, olds) => {
+        git('add', '-A'); git('commit', '-q', '-m', v);
+        const out = path.join(W, 'out-' + v), old = path.join(W, 'old-' + v);
+        fs.mkdirSync(out); fs.mkdirSync(old);
+        olds.forEach((o, i) => fs.writeFileSync(path.join(old, String(i + 1).padStart(3, '0') + '.json'), JSON.stringify(rels[o].files)));
+        const log = execFileSync('node', [script], { cwd: repo, env: Object.assign({}, process.env, { APP_DIR: '.', VER: v, OLD: old, OUT: out }) }).toString();
+        execFileSync('zip', ['-r', '-9', '-X', '-q', path.join(out, 'mypc-app.zip'), '.', '-x', '.git/*', '.github/*', 'mypc-app.zip'], { cwd: repo });
+        const r = { files: JSON.parse(fs.readFileSync(path.join(out, 'mypc-files.json'), 'utf8')), assets: {}, log, commit: git('rev-parse', 'HEAD').trim() };
+        for (const f of fs.readdirSync(out)) r.assets[f] = fs.readFileSync(path.join(out, f));
+        rels[v] = r;
+        return r;
+    };
+    const sumB = (b) => { let h = 0; for (let i = 0; i < b.length; i++) h = (h * 31 + b[i]) >>> 0; return b.length + ':' + h; };
+    const repoSums = () => { const o = {}; git('ls-files').trim().split('\n').filter((p) => !/(^|\/)\./.test(p) && !/\.html$/.test(p)).forEach((p) => { o[p] = sumB(fs.readFileSync(path.join(repo, p))); }); return o; };
+    const r1 = release('1.0.0', []);
+    const sums1 = repoSums();
+    put('js/game.js', 'let v = 2;\n'.repeat(5000)); put('levels/two.json', '{"n":2}'); fs.unlinkSync(path.join(repo, 'assets/old.txt')); put('mypc-app.json', manifest('1.1.0'));
+    const r2 = release('1.1.0', ['1.0.0']);
+    const sums2 = repoSums();
+    put('js/util.js', 'u2 changed'); put('mypc-app.json', manifest('1.2.0'));
+    const r3 = release('1.2.0', ['1.1.0', '1.0.0']);
+    const sums3 = repoSums();
+    put('levels/one.json', '{"n":11}'); put('mypc-app.json', manifest('1.3.0'));
+    const r4 = release('1.3.0', ['1.2.0', '1.1.0', '1.0.0']);
+    const sums4 = repoSums();
+
+    // --- the workflow's script
+    const p21 = r2.files.patches[r1.files.tree], pz = p21 && r2.assets[p21.name];
+    const inZip = pz ? execFileSync('unzip', ['-Z1', path.join(W, 'out-1.1.0', p21.name)]).toString().trim().split('\n').sort() : [];
+    check(r1.files.n === Object.keys(r1.files.files).length && r1.files.files['assets/big.bin'][1] === big.length && !r1.files.files['.nojekyll'] && r1.files.commit === r1.commit && !Object.keys(r1.files.patches).length,
+        'workflow: mypc-files.json lists every file (git sha + size, dot files left out) with the commit; the first version has no patch ' + JSON.stringify([r1.files.n, r1.files.tree.slice(0, 7)]));
+    check(p21 && p21.v === '1.0.0' && p21.n === 3 && p21.removed === 1 && JSON.stringify(inZip) === JSON.stringify(['js/game.js', 'levels/two.json', 'mypc-app.json', 'mypc-patch.json']) && pz.length < 20000,
+        'workflow: the patch 1.0.0 -> 1.1.0 holds only the 3 changed / added files + mypc-patch.json (' + (pz && pz.length) + ' bytes, the whole zip ' + r2.assets['mypc-app.zip'].length + ') ' + JSON.stringify(inZip));
+    check(Object.keys(r3.files.patches).length === 2 && r3.files.patches[r1.files.tree].n === 4 && r3.files.patches[r2.files.tree].n === 2 && Object.keys(r4.files.patches).length === 3,
+        'workflow: a patch from each older version straight to the new one (1.0.0 -> 1.2.0 and 1.1.0 -> 1.2.0; 3 for 1.3.0) ' + JSON.stringify(Object.values(r3.files.patches).map((p) => p.v + ':' + p.n)));
+    const hdr = JSON.parse(execFileSync('unzip', ['-p', path.join(W, 'out-1.1.0', p21.name), 'mypc-patch.json']).toString());
+    check(hdr.from === r1.files.tree && hdr.to === r2.files.tree && hdr.removed.join() === 'assets/old.txt', 'workflow: mypc-patch.json names the two versions and the removed file ' + JSON.stringify(hdr.removed));
+
+    // --- the TV
+    const app = { id: 'bigd', name: 'Big Drive', url: SITE + 'bigd/', entry: SITE + 'bigd/index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 1, config: {} };
+    const db = { apps: { bigd: app } };
+    let cur = '1.0.0', hide = {};
+    const gets = [];
+    const page = await newPage(browser, base, db);
+    const ctx = page.context();
+    let usbSeed = {};
+    await ctx.route('https://usb-seed.test/seed', (r) => r.fulfill({ status: 200, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(usbSeed) }));
+    await page.addInitScript((a) => { if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: 'bigd', at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, app);
+    await ctx.addInitScript(USB_MOCK, D);
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    const H = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*', 'Access-Control-Expose-Headers': 'Content-Range' };
+    const serveBuf = (r, buf, type) => {
+        const m = /bytes=(\d+)-(\d+)/.exec(r.request().headers().range || '');
+        if (m) { const a = +m[1], b = Math.min(+m[2], buf.length - 1); return r.fulfill({ status: 206, headers: Object.assign({ 'Content-Type': type, 'Content-Range': `bytes ${a}-${b}/${buf.length}` }, H), body: buf.subarray(a, b + 1) }); }
+        r.fulfill({ status: 200, headers: Object.assign({ 'Content-Type': type }, H), body: buf });
+    };
+    const fileAt = (commit, p) => { try { return execFileSync('git', ['show', commit + ':' + p], { cwd: repo, maxBuffer: 1 << 26 }); } catch (e) { return null; } };
+    // the app's site = the newest commit of the version shown
+    await ctx.route(SITE + '**', (r) => {
+        if (r.request().method() === 'OPTIONS') return r.fulfill({ status: 204, headers: H });
+        const rel = new URL(r.request().url()).pathname.split('/').filter(Boolean).slice(1).join('/') || 'index.html';
+        gets.push('site ' + rel);
+        const b = fileAt(rels[cur].commit, rel);
+        if (!b) return r.fulfill({ status: 404, headers: H, body: '' });
+        serveBuf(r, b, TYPES[path.extname(rel)] || 'application/octet-stream');
+    });
+    await ctx.route('https://raw.githubusercontent.com/**', (r) => {
+        const m = /raw\.githubusercontent\.com\/tester\/bigd\/([0-9a-f]{40})\/(.+)$/.exec(r.request().url());
+        gets.push('raw ' + (m ? m[2] : r.request().url()));
+        const b = m && fileAt(m[1], decodeURIComponent(m[2]));
+        if (!b) return r.fulfill({ status: 404, headers: H, body: '' });
+        serveBuf(r, b, 'application/octet-stream');
+    });
+    let REL = '';
+    await ctx.route('https://api.github.com/repos/**', (r) => {
+        const u = r.request().url(), m = /tester\/bigd\/releases\/tags\/v([^/?]+)/.exec(u);
+        gets.push('api ' + u.slice('https://api.github.com/repos/tester/'.length));
+        const rl = m && rels[m[1]];
+        if (!rl) return r.fulfill({ status: 404, headers: H, body: '{"message":"Not Found"}' });
+        const assets = Object.keys(rl.assets).filter((n) => !hide[m[1] + '/' + n] && !hide[n.replace(/-[0-9a-f]+\.zip$/, '-*.zip')]).map((n, i) => ({ id: 880000 + Object.keys(rels).indexOf(m[1]) * 100 + i, name: n, size: rl.assets[n].length, state: 'uploaded', browser_download_url: REL + 'bigd/releases/download/v' + m[1] + '/' + n }));
+        r.fulfill({ status: 200, contentType: 'application/json', headers: H, body: JSON.stringify({ tag_name: 'v' + m[1], assets }) });
+    });
+    const relSrv = http.createServer((q, res) => {
+        const hd = Object.assign({}, H);
+        if (q.method === 'OPTIONS') { res.writeHead(204, hd); return res.end(); }
+        const m = /^\/tester\/bigd\/releases\/download\/v([^/]+)\/(.+)$/.exec(q.url);
+        if (m) { res.writeHead(302, Object.assign(hd, { Location: '/objects/' + m[1] + '/' + m[2] })); return res.end(); }
+        const o = /^\/objects\/([^/]+)\/(.+)$/.exec(q.url), buf = o && rels[o[1]] && rels[o[1]].assets[o[2]];
+        if (!buf) { res.writeHead(404, hd); return res.end(); }
+        gets.push('asset ' + o[1] + '/' + o[2] + ' ' + (q.headers.range || 'whole'));
+        const rg = /bytes=(\d+)-(\d+)/.exec(q.headers.range || '');
+        if (rg) { const x = +rg[1], y = Math.min(+rg[2], buf.length - 1); res.writeHead(206, Object.assign(hd, { 'Content-Type': 'application/octet-stream', 'Content-Range': `bytes ${x}-${y}/${buf.length}` })); return res.end(buf.subarray(x, y + 1)); }
+        res.writeHead(200, Object.assign(hd, { 'Content-Type': o[2].endsWith('.json') ? 'application/json' : 'application/zip' })); res.end(buf);
+    });
+    await new Promise((ok) => relSrv.listen(0, '127.0.0.1', ok));
+    REL = 'http://127.0.0.1:' + relSrv.address().port + '/tester/';
+    if (process.env.DBG) page.on('console', (m) => console.log('  console: ' + m.text().slice(0, 300)));
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('#desk-icons .dicon');
+    const state = () => page.evaluate((D) => {
+        const t = window.__usb.tree, A = D + '/MyPC/Apps/bigd', saved = JSON.parse(window.__usb.text(A + '/saved.json') || 'null'), dir = saved ? A + '/' + saved.key : '';
+        const files = dir ? Object.keys(t).filter((k) => k.indexOf(dir + '/') === 0 && t[k] !== true).map((k) => k.slice(dir.length + 1)).sort() : [];
+        const sums = {}; files.forEach((f) => { sums[f] = window.__usb.sum(dir + '/' + f); });
+        return { rec: AppUsb._state().st.apps.bigd, saved, files, sums, list: JSON.parse(window.__usb.text(dir + '/__mypc/files.json') || 'null'), top: Object.keys(t).filter((k) => k.indexOf(A + '/') === 0 && k.slice(A.length + 1).indexOf('/') < 0).map((k) => k.slice(A.length + 1)).sort() };
+    }, D);
+    const same = (s, want) => Object.keys(want).every((p) => s.sums[p] === want[p]) && s.files.filter((f) => !/^__mypc\/|\.html$/.test(f)).length === Object.keys(want).length;
+    // AppUsb.install, as the "Update" button does, every step seen on the way
+    const install = (v) => page.evaluate(([v, S]) => new Promise((ok) => {
+        const seen = [];
+        AppUsb.install({ id: 'bigd', name: 'Big Drive', url: S + 'bigd/', entry: S + 'bigd/index.html', version: v }, (p, st) => {
+            const sv = st && AppUsb.stepsView(st);
+            if (sv && seen[seen.length - 1] !== sv.now) seen.push(sv.now);
+        }, (e) => ok({ e: e && (e.code + ' ' + (e.message || '')), seen }));
+    }), [v, SITE]);
+
+    // 1.0.0: the whole zip, its file list kept with the copy
+    gets.length = 0;
+    await page.evaluate((S) => { AppUsb.want({ id: 'bigd', name: 'Big Drive', url: S + 'bigd/', entry: S + 'bigd/index.html', version: '1.0.0' }); AppUsb.now(); }, SITE);
+    await page.waitForFunction(() => { const a = AppUsb._state().st.apps.bigd; return a && (a.state === 'saved' || a.state === 'error') && !AppUsb._state().run; }, null, { timeout: 60000 }).catch(() => {});
+    let s = await state();
+    check(s.rec.state === 'saved' && s.saved.how === 'zip' && s.list && s.list.tree === r1.files.tree && same(s, sums1),
+        'first install: the whole zip; mypc-files.json kept with the copy (__mypc/files.json) ' + JSON.stringify([s.rec.state, s.rec.msg, s.saved && s.saved.how]));
+    const key1 = s.saved && s.saved.key;
+
+    // 1.1.0: the patch
+    cur = '1.1.0'; app.version = '1.1.0'; gets.length = 0;
+    let res = await install('1.1.0');
+    s = await state();
+    const zipGets = gets.filter((g) => /^asset 1\.1\.0\/mypc-app\.zip/.test(g)), patchGets = gets.filter((g) => /^asset 1\.1\.0\/mypc-patch-/.test(g));
+    check(!res.e && s.saved.v === '1.1.0' && s.saved.how === 'patch' && same(s, sums2) && !s.files.includes('assets/old.txt') && s.files.includes('jquery.ui/x.js'),
+        '1.0.0 -> 1.1.0 by the patch: every file byte for byte, the removed file left out ' + JSON.stringify([res.e, s.saved && s.saved.how, s.rec.msg]));
+    check(!zipGets.length && patchGets.length === 1 && !gets.some((g) => /^(raw|site js|site assets)/.test(g)),
+        'only the small patch was downloaded (not the whole zip, no file one by one) ' + JSON.stringify(gets.filter((g) => /^asset|^raw/.test(g))));
+    check(s.list.tree === r2.files.tree && s.saved.prev === key1 && s.top.includes(key1) && !s.top.some((x) => /\.zip$/.test(x)), 'the new file list is saved with the copy; the version before stays for a rollback ' + JSON.stringify([s.saved.key, s.saved.prev, s.top]));
+    check(JSON.stringify(res.seen) === JSON.stringify(['Checking what changed since version 1.0.0', 'Keeping the 45 files that did not change', 'Downloading the changes (' + (Math.round(p21.size / 1024)) + ' KB)', 'Unpacking the changes', 'Checking that every file is in place', 'Getting it ready to open']),
+        'the steps, in order, as the start screen shows them ' + JSON.stringify(res.seen));
+    const view = await page.evaluate(() => AppUsb.stepsView(AppUsb._state().st.apps.bigd, true).list.map((x) => x.state + ' ' + x.text));
+    check(/^done Found 3 changed, 1 removed and 45 unchanged files$/.test(view[0]), 'done: the first step says what it found ' + view[0]);
+
+    // 1.2.0 without patches in the release: only the 2 changed files, one by one from raw.githubusercontent.com at the release's commit
+    cur = '1.2.0'; app.version = '1.2.0'; gets.length = 0; hide = { 'mypc-patch-*.zip': 1 };
+    res = await install('1.2.0');
+    s = await state();
+    check(!res.e && s.saved.how === 'files' && same(s, sums3) && JSON.stringify(gets.filter((g) => /^raw/.test(g)).sort()) === JSON.stringify(['raw js/util.js', 'raw mypc-app.json'])
+        && !gets.some((g) => /mypc-app\.zip|mypc-patch-/.test(g)),
+        'no patch: the changed files one by one (raw.githubusercontent at the commit), still not the whole zip ' + JSON.stringify([res.e, s.saved && s.saved.how, gets.filter((g) => /^raw|^asset/.test(g))]));
+    check(res.seen.some((x) => /^Downloading 2 changed files/.test(x)), 'its step: "Downloading 2 changed files" ' + JSON.stringify(res.seen));
+
+    // 1.3.0, the installed copy's list lost and its release has none: the whole zip, as before
+    hide = { 'mypc-patch-*.zip': 0, '1.2.0/mypc-files.json': 1 };
+    await page.evaluate(([D, k]) => { delete window.__usb.tree[D + '/MyPC/Apps/bigd/' + k + '/__mypc/files.json']; }, [D, s.saved.key]);
+    cur = '1.3.0'; app.version = '1.3.0'; gets.length = 0;
+    res = await install('1.3.0');
+    s = await state();
+    check(!res.e && s.saved.how === 'zip' && same(s, sums4) && gets.some((g) => /^asset 1\.3\.0\/mypc-app\.zip/.test(g)) && s.list && s.list.tree === r4.files.tree,
+        'no file list of the installed version: the whole zip, as before (and its list kept for next time) ' + JSON.stringify([res.e, s.saved && s.saved.how, res.seen]));
+
+    // the start screen (Install automatically): the steps under the status line, ticked one by one
+    hide = {};
+    put('js/game.js', 'let v = 5;\n'.repeat(5000)); put('mypc-app.json', manifest('1.4.0'));
+    const r5 = release('1.4.0', ['1.3.0', '1.2.0']);
+    const sums5 = repoSums();
+    cur = '1.4.0'; app.version = '1.4.0';
+    await page.evaluate(() => localStorage.setItem('arc_dev_appupd', 'auto'));
+    usbSeed = await page.evaluate(() => window.__usb.dump());
+    const ls = await page.evaluate(() => JSON.stringify(localStorage));
+    await page.goto(base + 'index.html?play=app-bigd');
+    let shotTaken = false, stepsSeen = [];
+    for (let i = 0; i < 200; i++) {
+        const v = await page.evaluate(() => { const b = document.getElementById('game-loading-steps'); return b && !b.hidden ? [...b.children].map((li) => li.className.replace('gl-step gl-step-', '') + ' ' + li.textContent) : null; }).catch(() => null);
+        if (v) { const k = v.join('|'); if (stepsSeen[stepsSeen.length - 1] !== k) stepsSeen.push(k); }
+        if (v && !shotTaken && v.some((x) => /^now (Unpacking|Downloading) the changes/.test(x)) && process.env.MYPC_SHOTS) { await page.screenshot({ path: path.join(process.env.MYPC_SHOTS, 'delta-steps.png') }); shotTaken = true; }
+        if (await page.evaluate(() => /Installed · version 1\.4\.0/.test((document.querySelector('#game-loading .gl-status') || {}).textContent || '')).catch(() => false)) break;
+        await page.waitForTimeout(50);
+    }
+    const fin = await page.evaluate(() => ({ s: document.querySelector('#game-loading .gl-status').textContent, steps: [...document.querySelectorAll('#game-loading-steps li')].map((li) => li.className.replace('gl-step gl-step-', '') + ' ' + li.textContent) }));
+    if (process.env.MYPC_SHOTS) await page.screenshot({ path: path.join(process.env.MYPC_SHOTS, 'delta-steps-done.png') });
+    s = await state();
+    check(/Installed · version 1\.4\.0/.test(fin.s) && fin.steps.length === 6 && fin.steps.every((x) => /^done /.test(x)) && /^done Found 2 changed, 0 removed and 46 unchanged files$/.test(fin.steps[0]) && s.saved.how === 'patch' && same(s, sums5),
+        'start screen: the steps listed under the status line and all ticked when installed ' + JSON.stringify([fin.s, fin.steps, s.saved && s.saved.how]));
+    check(stepsSeen.some((k) => /now Keeping the 46 files/.test(k)) && stepsSeen.some((k) => /done Checking|done Found/.test(k)), 'start screen: each step shown while it runs (' + stepsSeen.length + ' changes seen)');
+    void ls; void r3;
+    await page.context().close();
+    relSrv.close();
+    fs.rmSync(W, { recursive: true, force: true });
 }
 
 // 59. MyPC.files (API 28, owner request 2026-12-01): each app's own folder MyPC/Data/<id> on the USB drive, seen by the app as "/";

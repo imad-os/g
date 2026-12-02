@@ -3,6 +3,10 @@
     'use strict';
     I18n.add({
         en: {
+            auStep_check: 'Checking what changed since version %o', auStep_checked: 'Found %c changed, %d removed and %k unchanged files',
+            auStep_copy: 'Keeping the %k files that did not change', auStep_patch: 'Downloading the changes (%s)', auStep_unzip: 'Unpacking the changes',
+            auStep_files: 'Downloading %n changed files (%s)', auStep_zip: 'Downloading the whole app (%s)', auStep_unpack: 'Unpacking the app',
+            auStep_verify: 'Checking that every file is in place', auStep_ready: 'Getting it ready to open',
             auUpdTitle: 'Update available', auUpdText: 'Version %v of %s is ready. This TV has version %o installed.', auUpdNow: 'Update', auUpdLater: 'Later',
             auInstalling: 'Installing version %v…', auInstalled: 'Installed · version %v', auInstallFail: 'Could not install the update: opening it online',
             auUpdMode: 'App updates', auUpdModeDesc: 'When a new version of an installed app comes out. Ask me: "Update available" when it opens (Later opens the installed version). Install automatically: installed at once with a progress bar.', auUpdMode_ask: 'Ask me', auUpdMode_auto: 'Install automatically',
@@ -18,6 +22,10 @@
             auUsbFailed: '%s could not start from %d, so it opened online. Next time it opens online too.'
         },
         fr: {
+            auStep_check: 'Recherche de ce qui a changé depuis la version %o', auStep_checked: '%c fichiers modifiés, %d supprimés et %k inchangés',
+            auStep_copy: 'Conservation des %k fichiers inchangés', auStep_patch: 'Téléchargement des changements (%s)', auStep_unzip: 'Décompression des changements',
+            auStep_files: 'Téléchargement de %n fichiers modifiés (%s)', auStep_zip: 'Téléchargement de toute l\'application (%s)', auStep_unpack: 'Décompression de l\'application',
+            auStep_verify: 'Vérification de chaque fichier', auStep_ready: 'Préparation de l\'ouverture',
             auUpdTitle: 'Mise à jour disponible', auUpdText: 'La version %v de %s est prête. Ce téléviseur a la version %o installée.', auUpdNow: 'Mettre à jour', auUpdLater: 'Plus tard',
             auInstalling: 'Installation de la version %v…', auInstalled: 'Installée · version %v', auInstallFail: 'Impossible d\'installer la mise à jour : ouverture en ligne',
             auUpdMode: 'Mises à jour des applications', auUpdModeDesc: 'Quand une nouvelle version d\'une application installée sort. Me demander : « Mise à jour disponible » à l\'ouverture (Plus tard ouvre la version installée). Installer automatiquement : installée tout de suite avec une barre de progression.', auUpdMode_ask: 'Me demander', auUpdMode_auto: 'Installer automatiquement',
@@ -33,6 +41,10 @@
             auUsbFailed: "%s n'a pas pu démarrer depuis %d : ouvert en ligne. La prochaine fois aussi, il s'ouvrira en ligne."
         },
         es: {
+            auStep_check: 'Buscando qué cambió desde la versión %o', auStep_checked: '%c archivos cambiados, %d eliminados y %k sin cambios',
+            auStep_copy: 'Conservando los %k archivos sin cambios', auStep_patch: 'Descargando los cambios (%s)', auStep_unzip: 'Descomprimiendo los cambios',
+            auStep_files: 'Descargando %n archivos cambiados (%s)', auStep_zip: 'Descargando toda la app (%s)', auStep_unpack: 'Descomprimiendo la app',
+            auStep_verify: 'Comprobando que cada archivo está en su sitio', auStep_ready: 'Preparándola para abrir',
             auUpdTitle: 'Actualización disponible', auUpdText: 'La versión %v de %s está lista. Este televisor tiene instalada la versión %o.', auUpdNow: 'Actualizar', auUpdLater: 'Más tarde',
             auInstalling: 'Instalando la versión %v…', auInstalled: 'Instalada · versión %v', auInstallFail: 'No se pudo instalar la actualización: se abre en línea',
             auUpdMode: 'Actualizaciones de apps', auUpdModeDesc: 'Cuando sale una nueva versión de una app instalada. Preguntarme: «Actualización disponible» al abrirla (Más tarde abre la versión instalada). Instalar automáticamente: se instala enseguida con una barra de progreso.', auUpdMode_ask: 'Preguntarme', auUpdMode_auto: 'Instalar automáticamente',
@@ -48,6 +60,10 @@
             auUsbFailed: '%s no pudo iniciarse desde %d: se abrió en línea. La próxima vez también se abrirá en línea.'
         },
         ar: {
+            auStep_check: 'البحث عمّا تغيّر منذ الإصدار %o', auStep_checked: '%c ملفات تغيّرت، %d حُذفت و%k بلا تغيير',
+            auStep_copy: 'الاحتفاظ بـ %k ملفات لم تتغيّر', auStep_patch: 'تنزيل التغييرات (%s)', auStep_unzip: 'فك ضغط التغييرات',
+            auStep_files: 'تنزيل %n ملفات متغيّرة (%s)', auStep_zip: 'تنزيل التطبيق كاملًا (%s)', auStep_unpack: 'فك ضغط التطبيق',
+            auStep_verify: 'التحقق من وجود كل ملف', auStep_ready: 'تجهيزه للفتح',
             auUpdTitle: 'تحديث متوفر', auUpdText: 'الإصدار %v من %s جاهز. هذا التلفاز مثبت عليه الإصدار %o.', auUpdNow: 'تحديث', auUpdLater: 'لاحقًا',
             auInstalling: 'جارٍ تثبيت الإصدار %v…', auInstalled: 'تم التثبيت · الإصدار %v', auInstallFail: 'تعذر تثبيت التحديث: سيتم فتحه عبر الإنترنت',
             auUpdMode: 'تحديثات التطبيقات', auUpdModeDesc: 'عند صدور إصدار جديد من تطبيق مثبت. اسألني: «تحديث متوفر» عند فتحه (لاحقًا يفتح الإصدار المثبت). التثبيت تلقائيًا: يُثبت فورًا مع شريط تقدم.', auUpdMode_ask: 'اسألني', auUpdMode_auto: 'التثبيت تلقائيًا',

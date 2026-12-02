@@ -183,7 +183,34 @@ var GameHost = (function () {
         if (p !== undefined) setProgress(p);
         if (state === 'loading') kickLoad();
     }
+    // the steps of an install under the status line (fast updates, GUIDE section 28): [{ text, state: done | now | todo }], null = none
+    function loadingSteps(list) {
+        var box = document.getElementById('game-loading-steps');
+        if (!list || !list.length) { if (box) { box.hidden = true; box.textContent = ''; } return; }
+        if (!box) {
+            box = document.createElement('ol');
+            box.id = 'game-loading-steps';
+            box.className = 'gl-steps';
+            var st = document.querySelector('#game-loading .gl-status');
+            if (!st) return;
+            st.parentNode.insertBefore(box, st.nextSibling);
+        }
+        box.hidden = false;
+        // rebuilt only when a step changes (the % goes in the status line)
+        var sig = list.map(function (x) { return x.state + x.text; }).join('|');
+        if (box.getAttribute('data-sig') === sig) return;
+        box.setAttribute('data-sig', sig);
+        box.textContent = '';
+        for (var i = 0; i < list.length; i++) {
+            var li = document.createElement('li');
+            li.className = 'gl-step gl-step-' + list[i].state;
+            li.textContent = list[i].text;
+            box.appendChild(li);
+        }
+        if (state === 'loading') kickLoad();
+    }
     function resetStatus() {
+        loadingSteps(null);
         var s = document.querySelector('#game-loading .gl-status span:last-child'), box = document.querySelector('#game-loading .gl-status');
         if (s) { s.setAttribute('data-i18n', 'loadingStatus'); s.textContent = I18n.t('loadingStatus'); }
         if (box) box.className = 'gl-status';
@@ -1015,6 +1042,7 @@ var GameHost = (function () {
 
     return {
         loadingStatus: loadingStatus,
+        loadingSteps: loadingSteps,
         loadingWait: loadingWait,       // a question on the start screen: the no-progress limit waits
         loadingInfo: showInfo,
         runMode: runMode,
