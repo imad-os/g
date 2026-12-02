@@ -260,7 +260,7 @@ var UsbFs = (function () {
                         close: function (done) {
                             if (!busy) return closeNow(done);
                             // a write that never answers (drive pulled out) must not hold the copies forever
-                            var t = setTimeout(function () { if (onIdle) { onIdle = null; closeNow(done); } }, 20000);
+                            var t = setTimeout(function () { if (onIdle) { onIdle = null; closeNow(done); } }, 60000);
                             onIdle = function () { clearTimeout(t); closeNow(done); };
                         }
                     });

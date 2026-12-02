@@ -947,7 +947,7 @@ What is saved, with no code of yours:
 
 | Kind | When |
 |---|---|
-| `load` | the app never opened: no answer from the SDK (page missing, offline, a script error before `MyPC.init`, `MyPC.init` not called), `MyPC.ready()` not called within 20 s, or the user gave up while it was still loading (after 8 s). The reason says which, with the progress reached |
+| `load` | the app never opened: no answer from the SDK (page missing, offline, a script error before `MyPC.init`, `MyPC.init` not called), `MyPC.ready()` not called within 60 s with no progress (each `MyPC.progress(p)` and each file a USB copy reads starts the 60 s again), or the user gave up while it was still loading (after 8 s). The reason says which, with the progress reached |
 | `failed` | the app called `MyPC.fail(reason)` |
 | `error` | an uncaught error (file, line and column, stack), also before `MyPC.init` |
 | `rejection` | a promise rejected with no `catch` |
