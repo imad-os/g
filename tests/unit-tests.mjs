@@ -12,6 +12,8 @@
 //   9. Calendar (js/core/events.js): Google's holiday calendar (.ics, the site copy), the Moroccan Hijri date, built-in dates;
 //      the App Store Manager's event lines (GlobalSettings)
 //  11. GameMode (js/core/game-mode.js): the TV's Game Mode status from the package version and the TV's Tizen version; config.xml key
+//  12. World records (js/core/world.js): scores the rules refuse are never queued, a refused write never blocks the queue;
+//      NetLink (js/core/netlink.js): a broken offer / answer string is a rejected promise, never a throw
 //  10. PadInfo (js/core/pad-info.js): brand / model / button names from a gamepad id (Switch Pro A = button 1); the SDK's copy is identical
 import fs from 'node:fs';
 import path from 'node:path';
@@ -676,6 +678,44 @@ console.log('\n11. GameMode: the TV Game Mode key in config.xml, status per TV /
     check(/a=rtpmap:96 VP8\/90000\r\na=imageattr:96 send \[x=\[960:1920\],y=\[540:1080\],fps=\[60:60\]\]/.test(ia) && /a=imageattr:102 send/.test(ia) && !/imageattr:111|imageattr:97/.test(ia),
         'the Game Mode stream offer gets Samsung\'s a=imageattr line (FHD 1920 x 1080 max, 60 fps) on each video codec, not audio / rtx');
     check(G._newer('3.2.0', [3, 2, 0]) && G._newer('3.10.1', [3, 2, 0]) && !G._newer('3.1.9', [3, 2, 0]) && G._newer('4.0.0', [3, 2, 0]), 'version compare');
+}
+
+/* ---------------- 12. World records + NetLink ---------------- */
+console.log('12. World records and NetLink (audit 2026-12-02)');
+{
+    const ls = {};
+    const Store = { rawGet: (k) => (k in ls ? JSON.parse(ls[k]) : undefined), rawSet: (k, v) => { ls[k] = JSON.stringify(v); } };
+    let answers = [];                                       // what the fake Firestore answers to each patch
+    const writes = [];
+    const Cloud = {
+        get: (p, t, cb) => cb('notfound', null, null),
+        patch: (p, data, pre, t, cb) => { writes.push({ p, data }); cb(answers.length ? answers.shift() : null); }
+    };
+    const W = load('js/core/world.js', vm.createContext({ Store, Cloud, Device: { id: () => 'tv-1' }, Date, Math, JSON, isFinite, String, Array })).World;
+    const q = () => Store.rawGet('arc_dev_world_queue') || [];
+    W.submit('jumper', 'Imad', 3e9);
+    check(writes.length === 1 && writes[0].data.list[0].s === 3e9, 'a score over 2^31 stays a positive whole number (score | 0 made it negative, refused by the rules)');
+    W.submit('jumper', 'Imad', Infinity); W.submit('Bad_Id', 'Imad', 10); W.submit('jumper', 'Imad', -5);
+    check(writes.length === 1 && q().length === 0, 'Infinity, a negative score and a game id the rules refuse are never queued');
+    answers = ['http 403'];
+    W.submit('jumper', 'A', 50);
+    answers = [];
+    W.submit('jumper', 'B', 60);
+    check(q().length === 0 && writes.length === 3 && writes[2].data.list.some((x) => x.n === 'B'), 'a write the rules refuse is dropped: the next record still goes (it used to block the queue for good)');
+    answers = ['network'];
+    W.submit('jumper', 'C', 70);
+    check(q().length === 1, 'offline: the record waits in the queue');
+}
+{
+    const ctx = vm.createContext({ console, Promise, JSON, atob, escape, decodeURIComponent, String, setTimeout, clearTimeout, RTCPeerConnection: function () {
+        this.close = () => { ctx.closed++; }; this.setRemoteDescription = () => Promise.resolve();
+    } });
+    ctx.closed = 0;
+    load('js/core/netlink.js', ctx);
+    const N = vm.runInContext('NetLink', ctx);
+    let threw = false, rejected = false;
+    try { await N.answer('r%%%not base64').then(() => {}, () => { rejected = true; }); } catch (e) { threw = true; }
+    check(!threw && rejected && ctx.closed === 1, 'a broken offer string: a rejected promise and the connection closed (it used to throw at once and leak it)');
 }
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nall unit checks passed');
 process.exit(failures ? 1 : 0);

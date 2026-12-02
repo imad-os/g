@@ -299,7 +299,7 @@ var DynWall = (function () {
      * not in the backup) so a restart, the page change after a game, or no internet still shows the last clouds (up to 12 h old). */
     var CLOUD_URL = 'https://clouds.matteason.co.uk/images/%s/clouds.jpg', CLOUD_KEY = 'arc_dev_dwclouds', HOUR = 3600000;
     var cloudMem = null, cloudTry = 0;          // { w, h, a, at: when it was fetched }
-    function cloudSaved() { try { var c = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); return c && /^data:image\//.test(c.img) && Date.now() - c.at < 12 * HOUR ? c : null; } catch (e) { return null; } }
+    function cloudSaved() { try { var c = JSON.parse(localStorage.getItem(CLOUD_KEY) || 'null'); return c && /^data:image\//.test(c.img) && Date.now() - c.at < 12 * HOUR && Date.now() >= c.at ? c : null; } catch (e) { return null; } }
     function clouds(w, cb) {
         var now = Date.now();
         if (cloudMem && now - cloudMem.at < HOUR && cloudMem.w >= Math.min(w, 1024)) return cb(cloudMem);

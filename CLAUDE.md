@@ -605,6 +605,12 @@
   them again in the Firebase console. Tests use an in-memory Firestore (`fakeFirestore` in
   `tests/run-tests.mjs`); never let tests or scripts reach the real database.
 
+- **Audits (owner request 2026-12-02)**: `AUDIT_LOG.md` = what each whole-app review checked, fixed and left as ideas (newest first);
+  add to it at every audit. Rules from audit 1 (build 210): a time saved on the device that is AHEAD of the clock counts as due / not
+  fresh (`Date.now() < at`); `App.confirm` while one is open waits its turn (never replaces it); world records are whole numbers
+  >= 0 (never `| 0`) and a write the rules refuse is dropped from the queue; app messages that write (`save`, `score`) need `mine(e)`.
+  Tests: unit section 12, `MYPC_ONLY=audit` (section 62).
+
 ## Rules that always apply
 - **Buttons are A B X Y + the +, always (owner rule, repeated many times).** Every pad or hint with face buttons (phone controller, the shell's
   touch pad over apps, the SDK's `MyPC.pad`, the VirtualPad library, games, on-screen hints, docs, examples) uses A B X Y in the Nintendo

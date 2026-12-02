@@ -18,14 +18,17 @@ var NetLink = (function () {
         }
         return Promise.resolve('r' + btoa(unescape(encodeURIComponent(json))));
     }
-    function unpack(str) {
-        function parse(json) { var o = JSON.parse(json); return { type: o.t, sdp: o.s }; }
-        if (str.charAt(0) === 'z') {
-            var ds = new DecompressionStream('deflate'), w = ds.writable.getWriter();
-            w.write(unb64(str.slice(1))); w.close();
-            return new Response(ds.readable).arrayBuffer().then(function (buf) { return parse(new TextDecoder().decode(buf)); });
-        }
-        return Promise.resolve(parse(decodeURIComponent(escape(atob(str.slice(1))))));
+    function unpack(str) {                                 // a broken string = a rejected promise, never a throw (the host's pc is closed)
+        return Promise.resolve().then(function () {
+            str = String(str || '');
+            function parse(json) { var o = JSON.parse(json); return { type: o.t, sdp: o.s }; }
+            if (str.charAt(0) === 'z') {
+                var ds = new DecompressionStream('deflate'), w = ds.writable.getWriter();
+                w.write(unb64(str.slice(1))).catch(function () {}); w.close().catch(function () {});
+                return new Response(ds.readable).arrayBuffer().then(function (buf) { return parse(new TextDecoder().decode(buf)); });
+            }
+            return parse(decodeURIComponent(escape(atob(str.slice(1)))));
+        });
     }
     function gathered(pc) {                                // complete SDP: wait for every candidate (at most 5 s)
         return new Promise(function (resolve) {

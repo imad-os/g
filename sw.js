@@ -19,8 +19,13 @@ self.addEventListener('fetch', function (e) {
         e.respondWith(fetch('https://www.googleapis.com/drive/v3/files/' + m[1] + '?alt=media', { headers: h }));
         return;
     }
+    // kept for offline: whole answers only (a 206 piece of a song cannot be cached: put() fails), never the big downloads (the APK)
+    var keep = !r.headers.get('range') && !/\/downloads\//.test(u.pathname);
     e.respondWith(fetch(r).then(function (res) {
-        if (res && res.ok) { var c = res.clone(); caches.open(CACHE).then(function (ch) { ch.put(r, c); }); }
+        if (keep && res && res.status === 200) { var c = res.clone(); caches.open(CACHE).then(function (ch) { return ch.put(r, c); }).catch(function () {}); }
         return res;
-    }).catch(function () { return caches.match(r).then(function (m) { return m || caches.match('index.html'); }); }));
+    }).catch(function () {
+        // offline: the last copy of this file; only a page falls back to My PC's start page (a script must never get HTML)
+        return caches.match(r).then(function (m) { return m || (r.mode === 'navigate' ? caches.match('index.html') : Response.error()); });
+    }));
 });

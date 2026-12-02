@@ -190,6 +190,7 @@ var Updater = (function () {
     return {
         background: background,
         watch: watch,
+        used: function () { lastUse = Date.now(); },        // any action of any device (main.js route): a controller sends no keydown
         _idle: function (ms) { lastUse = Date.now() - ms; lastWatch = 0; tick(); },     // tests
         check: check, autoCheck: autoCheck, install: install, restart: restart, cancel: cancel,
         state: function () { return st; },

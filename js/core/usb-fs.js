@@ -302,7 +302,8 @@ var UsbFs = (function () {
     function removeAny(path, cb) {
         var fs = tz(), p = clean(path);
         cb = cb || function () {};
-        if (!fs || !p) return later(function () { cb(err('bad-request', 'Not a path of a USB drive.')); });
+        // a folder with everything in it: only inside a plugged drive, whoever asks (MyPC.usb.remove, MyPC.files, AppUsb)
+        if (!fs || !p || !inside(p)) return later(function () { cb(err('bad-request', 'Not a path of a USB drive.')); });
         for (var i = 0; i < known.length; i++) if (p === known[i]) return later(function () { cb(err('bad-request', 'A whole USB drive cannot be deleted.')); });
         stat(p, function (e, st) {
             if (e) return cb(e);

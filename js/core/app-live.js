@@ -90,7 +90,7 @@ var AppLive = (function () {
     function refresh(list, only, cb) {
         var due = (list || []).filter(function (a) {
             var r = a && load()[a.id];
-            return a && a.id && siteOf(a) && (!only || only(a)) && (!r || Date.now() - (r.at || 0) > EVERY);
+            return a && a.id && siteOf(a) && (!only || only(a)) && (!r || Date.now() - (r.at || 0) > EVERY || Date.now() < (r.at || 0));
         }), changed = false, left = due.length;
         if (!left) return cb && setTimeout(function () { cb(false); }, 0);
         due.forEach(function (a) {

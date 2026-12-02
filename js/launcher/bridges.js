@@ -125,7 +125,7 @@ var Bridges = (function () {
             if (!alive()) return send('ai', { rid: d.rid, error: { code: 'not-running', message: 'The app is not running.' } });
             if (nAi >= AI_MAX) return send('ai', { rid: d.rid, error: { code: 'busy', message: 'Too many AI requests at once (' + AI_MAX + ').' } });
             var p = AI.resolve(req.provider, aiCfg.provider), own = req.provider && typeof req.provider === 'object';
-            if (!own && Date.now() - AI.managedAt() > 1800000) {          // the copy is old (or none): get the App Store Manager's again
+            if (!own && (Date.now() - AI.managedAt() > 1800000 || Date.now() < AI.managedAt())) {          // the copy is old (or none): get the App Store Manager's again
                 if (!p && !d.synced) { d.synced = true; return syncAi(function () { aiRun(d); }); }
                 syncAi();
             }

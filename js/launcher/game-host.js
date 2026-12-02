@@ -398,12 +398,13 @@ var GameHost = (function () {
                     }
                     break;
                 case 'save': {
+                    if (!mine(e) || typeof d.key !== 'string') break;          // a page the frame went on to (another site) cannot write the app's saves
                     var all = Store.get('game_' + id + '_data', {});
                     all[String(d.key)] = d.value;
                     if (JSON.stringify(all).length <= SAVE_QUOTA) Store.set('game_' + id + '_data', all);
                     break;
                 }
-                case 'score': if (state === 'running' || state === 'paused') submitScore(id, d.score, { player: d.player, players: d.players }); break;
+                case 'score': if (mine(e) && (state === 'running' || state === 'paused')) submitScore(id, d.score, { player: d.player, players: d.players }); break;
                 case 'announce': A11y.announce(String(d.text || '').slice(0, 200)); break;
                 case 'pause': if (state === 'running') openPause(); break;
                 case 'exit': setTimeout(exit, 0); break;
@@ -958,8 +959,9 @@ var GameHost = (function () {
     /* ---------- records: saved automatically under the profile's name ---------- */
 
     function submitScore(id, score, opts) {
-        score = Math.floor(score) || 0;
-        if (!Scores.qualifies(id, score)) return;
+        score = Math.floor(+score) || 0;
+        if (!isFinite(score) || score < 0 || !Scores.qualifies(id, score)) return;      // MyPC.score(Infinity) / a negative number: not a record
+        opts = opts || {};
         var slot = opts.player || 1, multi = (opts.players || 1) > 1, p = Profiles.current();
         var name = slot > 1 ? I18n.t('player') + ' ' + slot : Profiles.name(p, I18n.t('player'));
         var rank = Scores.add(id, name, score, slot > 1 ? '' : p.id);

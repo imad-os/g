@@ -49,6 +49,7 @@ import { fileURLToPath } from 'node:url';
 import { startHub } from '../tools/lan-hub.mjs';
 import { execFileSync } from 'node:child_process';
 import zlibSync from 'node:zlib';
+import vm from 'node:vm';
 import { lanPhone } from './lan-phone-mock.mjs';
 
 const require = createRequire(import.meta.url);
@@ -402,6 +403,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'speedy') { await speedyTests(browser, base); await speedyDriveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'audit') { await auditTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appzip') { await appZipTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4493,6 +4495,7 @@ async function main() {
     await drivePhoneTests(browser, base);
     await calendarTests(browser, base);
     await clockTests(browser, base);
+    await auditTests(browser, base);
 
     console.log('42d. remote shortcuts (per profile): Play / Pause = music, Guide = users; Control Panel > Shortcuts; the game menu\'s music button');
     {
@@ -10146,4 +10149,47 @@ MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</scr
     check(st2 === true, 'the same player: My PC\'s own controls (the game menu, media keys) act on what the game started ' + st2);
     check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
     await ctx.close();
+}
+
+async function auditTests(browser, base) {
+    console.log('62. Audit 2026-12-02: a second question waits for the first (both answered); the site\'s service worker caches only whole answers');
+    const page = await newPage(browser, base);
+    await routeHosted(page, { offline: true });
+    await page.goto(base + 'index.html');
+    await page.waitForFunction(() => window.Desktop && document.querySelector('.dicon'), null, { timeout: 15000 });
+    await page.evaluate(() => {
+        window.__ans = [];
+        App.confirm('Use the microphone?', 'first', function () { __ans.push('mic yes'); }, { onNo: function () { __ans.push('mic no'); } });
+        App.confirm('Notifications?', 'second', function () { __ans.push('notif yes'); }, { onNo: function () { __ans.push('notif no'); } });
+    });
+    check(await page.evaluate(() => document.getElementById('dialog-text').textContent === 'first' && App.dialogOpen()), 'the first question stays on screen while a second one is asked');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => document.getElementById('dialog-text').textContent === 'second' && App.dialogOpen(), null, { timeout: 3000 }).catch(() => {});
+    check(await page.evaluate(() => document.getElementById('dialog-text').textContent === 'second' && App.dialogOpen()), 'then the second one opens');
+    await page.evaluate(() => document.getElementById('dialog-yes').click());
+    await page.waitForTimeout(100);
+    check(await page.evaluate(() => JSON.stringify(__ans) === '["mic no","notif yes"]' && !App.dialogOpen()), 'each question gets its own answer (the first one was lost before) ' + await page.evaluate(() => JSON.stringify(__ans)));
+    check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
+    await page.context().close();
+
+    // sw.js in a fake worker scope: 206 pieces and Range requests are never cached, a script offline never gets index.html
+    const src = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    const on = {}, put = [];
+    let net = null;
+    const caches = { keys: async () => [], open: async () => ({ put: async (r) => { put.push(r.url); } }), match: async (r) => (r === 'index.html' ? 'INDEX' : null), delete: async () => true };
+    const self = { addEventListener: (t, f) => { on[t] = f; }, skipWaiting() {}, clients: { claim: async () => {} } };
+    const ctx = vm.createContext({ self, caches, location: { origin: 'https://pc.geekspro.us' }, URL, fetch: async (r) => { if (!net) throw new TypeError('offline'); return net; },
+        Response: { error: () => 'ERROR' }, Promise, console });
+    vm.runInContext(src, ctx);
+    const req = (url, o) => ({ url, method: 'GET', mode: (o && o.mode) || 'no-cors', headers: { get: (h) => (o && o[h.toLowerCase()]) || null } });
+    const run = async (r) => { let p = null; on.fetch({ request: r, respondWith: (x) => { p = x; } }); const v = await p; await new Promise((ok) => setTimeout(ok, 10)); return v; };
+    net = { ok: true, status: 206, clone() { return this; } };
+    await run(req('https://pc.geekspro.us/sounds/menu.wav', { range: 'bytes=0-' }));
+    net = { ok: true, status: 200, clone() { return this; } };
+    await run(req('https://pc.geekspro.us/downloads/My-PC.apk'));
+    await run(req('https://pc.geekspro.us/js/core/input.js'));
+    check(put.length === 1 && /input\.js$/.test(put[0]), 'only whole answers are kept for offline (no 206 piece, no APK) ' + JSON.stringify(put));
+    net = null;
+    check(await run(req('https://pc.geekspro.us/js/core/missing.js')) === 'ERROR' && await run(req('https://pc.geekspro.us/?play=x', { mode: 'navigate' })) === 'INDEX',
+        'offline: a missing script fails (never the start page as a script), a page gets the start page');
 }
