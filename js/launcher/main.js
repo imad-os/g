@@ -57,7 +57,11 @@ var App = (function () {
 
     /* ---------- dialogs & toasts ---------- */
     // opts (optional): { yes: 'Allow', no: "Don't allow", onNo: fn } (onNo also runs on Back)
+    // a second question while one is open waits for it (it used to replace it: the first one's answer never came, e.g. an app
+    // asking for the microphone while the notifications question opened stayed paused for good)
+    var waitingDialogs = [];
     function confirm(title, text, onYes, opts) {
+        if (dialogOpen) { waitingDialogs.push([title, text, onYes, opts]); return; }
         opts = opts || {};
         $('dialog-title').textContent = title;
         $('dialog-text').textContent = text;
@@ -74,6 +78,7 @@ var App = (function () {
         dialogNo = null;
         $('dialog-backdrop').hidden = true;
         Focus.pop();
+        if (waitingDialogs.length) setTimeout(function () { if (!dialogOpen && waitingDialogs.length) confirm.apply(null, waitingDialogs.shift()); }, 0);
     }
     function dialogRefused() { var cb = dialogNo; closeDialog(); if (cb) cb(); }
 
@@ -131,6 +136,8 @@ var App = (function () {
 
     /* ---------- router ---------- */
     function route(action, pressed, repeat, dev) {
+        // someone uses My PC (a controller or the phone too, which send no keydown): no quiet restart for an update now
+        if (pressed && typeof Updater !== 'undefined' && Updater.used) Updater.used();
         if (Welcome.open()) { Welcome.action(action, pressed); return; }
         if (action === 'padConnected') {
             // the controller's brand and model (js/core/pad-info.js) as the card's title

@@ -67,7 +67,7 @@ var Radio = (function () {
     function listKey(cc) { return 'arc_dev_radio_' + String(cc || 'MA').toLowerCase(); }
     function stations(cc, cb, force) {
         cc = String(cc || 'MA').toUpperCase();
-        var c = mem[cc] || dev(listKey(cc)), fresh = c && c.list && Date.now() - (c.at || 0) < DAY;
+        var c = mem[cc] || dev(listKey(cc)), fresh = c && c.list && Date.now() - (c.at || 0) < DAY && Date.now() >= (c.at || 0);     // a time ahead of the clock (TV clock fixed): asked again
         if (c && c.list) { mem[cc] = c; cb(null, c.list, { at: c.at, cached: true }); if (fresh && !force) return; }
         api('/json/stations/search?countrycode=' + encodeURIComponent(cc) + '&hidebroken=true&order=clickcount&reverse=true&limit=' + MAXLIST, function (e, j) {
             if (e) { if (!(c && c.list)) cb(e); return; }
@@ -92,7 +92,7 @@ var Radio = (function () {
     }
     function countries(cb) {
         var c = dev(COUNTRIES);
-        if (c && c.list && Date.now() - (c.at || 0) < 7 * DAY) return cb(c.list);
+        if (c && c.list && Date.now() - (c.at || 0) < 7 * DAY && Date.now() >= (c.at || 0)) return cb(c.list);
         api('/json/countries?hidebroken=true', function (e, j) {
             if (e) return cb(c && c.list || [{ cc: 'MA', n: 'Morocco', count: 0 }]);
             var by = {};
@@ -147,7 +147,7 @@ var Radio = (function () {
     function status(st) {
         if (!testable(st)) return 'no';
         var r = tests()[st.u];
-        return r && Date.now() - r[1] < 3 * DAY ? (r[0] ? 'ok' : 'bad') : '';
+        return r && Date.now() - r[1] < 3 * DAY && Date.now() >= r[1] ? (r[0] ? 'ok' : 'bad') : '';
     }
     function mark(st, ok) {
         var t = tests(), keys = Object.keys(t);

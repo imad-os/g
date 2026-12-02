@@ -7,17 +7,22 @@
 var World = (function () {
     'use strict';
 
-    var QUEUE = 'arc_dev_world_queue', CACHE = 'arc_dev_world_cache', OFF = 'arc_dev_world_off', MAX = 10;
+    var QUEUE = 'arc_dev_world_queue', CACHE = 'arc_dev_world_cache', OFF = 'arc_dev_world_off', MAX = 10, MAX_SCORE = 8e15;
     var flushing = false;
 
     function queue() { var q = Store.rawGet(QUEUE); return q && q.length !== undefined ? q : []; }
     function cached() { return Store.rawGet(CACHE) || {}; }
 
+    // an entry the rules accept (firestore.rules okEntry): one bad entry in the list would make every write of the game fail
+    function ok(x) {
+        return !!x && typeof x.s === 'number' && x.s >= 0 && Math.floor(x.s) === x.s && x.s < 9e15 && typeof x.d === 'number' && Math.floor(x.d) === x.d
+            && typeof x.n === 'string' && x.n.length <= 24 && typeof x.tv === 'string' && x.tv.length <= 48;
+    }
     function merge(list, e) {
         var out = [], i;
         for (i = 0; i < (list || []).length; i++) {
             var x = list[i];
-            if (x && typeof x.s === 'number' && !(x.tv === e.tv && x.n === e.n && x.s === e.s && x.d === e.d)) out.push(x);
+            if (ok(x) && !(x.tv === e.tv && x.n === e.n && x.s === e.s && x.d === e.d)) out.push(x);
         }
         out.push(e);
         out.sort(function (a, b) { return b.s - a.s || a.d - b.d; });
@@ -36,7 +41,8 @@ var World = (function () {
             Cloud.patch('records/' + e.g, { list: next, updatedAt: Date.now() }, err === 'notfound' ? { exists: false } : { updateTime: updateTime }, 5000, function (err2) {
                 if (err2 === 'conflict' && tries < 3) return sendOne(e, tries + 1, cb);
                 if (!err2) { var c = cached(); c[e.g] = next; Store.rawSet(CACHE, c); }
-                cb(!err2);
+                // refused by the rules (400 / 403: a bad entry, here or in the list): dropped, or it would block every record after it
+                cb(!err2 || err2 === 'http 400' || err2 === 'http 403');
             });
         });
     }
@@ -59,9 +65,10 @@ var World = (function () {
     function on() { return !Store.rawGet(OFF); }
 
     function submit(gameId, name, score) {
-        if (!(score > 0) || !on()) return;
+        // the rules take ids like the store's and whole numbers >= 0 below 2^53 (score | 0 made scores over 2^31 negative: refused)
+        if (!(score > 0) || !isFinite(score) || !on() || !/^[a-z0-9-]{2,40}$/.test(String(gameId))) return;
         var q = queue();
-        q.push({ g: gameId, n: String(name).slice(0, 24), s: score | 0, d: Date.now(), tv: Device.id() });
+        q.push({ g: gameId, n: String(name).slice(0, 24), s: Math.min(Math.floor(score), MAX_SCORE), d: Date.now(), tv: Device.id() });
         if (q.length > 50) q = q.slice(-50);
         Store.rawSet(QUEUE, q);
         flush();

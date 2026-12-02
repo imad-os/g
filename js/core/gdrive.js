@@ -108,7 +108,7 @@ var GDrive = (function () {
     function syncSoon() {
         var at = 0;
         try { at = +localStorage.getItem(CFG_AT) || 0; } catch (e) {}
-        if (Date.now() - at > 12 * 3600 * 1000) syncConfig();
+        if (Date.now() - at > 12 * 3600 * 1000 || Date.now() < at) syncConfig();
     }
     function pickerUrl() {
         var c = config();

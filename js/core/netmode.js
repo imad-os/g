@@ -93,7 +93,7 @@ var NetMode = (function () {
 
     // cb(info) once known; force = ask again even if the last answer is fresh
     function check(force, cb) {
-        if (!force && cur.at && Date.now() - cur.at < STALE) { if (cb) cb(cur); return; }
+        if (!force && cur.at && Date.now() - cur.at < STALE && Date.now() >= cur.at) { if (cb) cb(cur); return; }
         if (busy) { if (cb) busy.push(cb); return; }
         busy = cb ? [cb] : [];
         classify(function () { var l = busy; busy = null; for (var i = 0; i < l.length; i++) { try { l[i](cur); } catch (e) {} } });
@@ -112,7 +112,7 @@ var NetMode = (function () {
         window.addEventListener('offline', function () { set('offline', 'nonet'); soon(); });
         window.addEventListener('online', soon);
         try { webapis.network.addNetworkStateChangeListener(function () { soon(); }); } catch (e) {}
-        document.addEventListener('visibilitychange', function () { if (!document.hidden && Date.now() - cur.at > EVERY) soon(); });
+        document.addEventListener('visibilitychange', function () { if (!document.hidden && (Date.now() - cur.at > EVERY || Date.now() < cur.at)) soon(); });
         if (!hasNetwork()) set('offline', 'nonet');
         clearTimeout(timer);
         timer = setTimeout(function () { check(true, plan); }, 2000);

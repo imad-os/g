@@ -142,7 +142,7 @@ var Backup = (function () {
         enabled = true;
         var dirty = false, last = Store.rawGet(LAST) || 0;
         try { dirty = localStorage.getItem(DIRTY) !== null; } catch (e) {}
-        if (dirty || Date.now() - last > DAILY) schedule(6000);
+        if (dirty || Date.now() - last > DAILY || Date.now() < last) schedule(6000);     // a last upload ahead of the clock (the TV's clock was wrong): now
     }
 
     // A fresh My PC: look for this TV's copy (under its id, then under its other hardware ids). cb(restored)

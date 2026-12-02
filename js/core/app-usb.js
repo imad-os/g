@@ -375,7 +375,7 @@ var AppUsb = (function () {
             if (r.nv !== a.version) set(a.id, { nv: a.version });
             return;
         }
-        var due = r.sv !== (a.version || '') || r.state !== 'saved' || Date.now() - (r.checked || 0) > RECHECK;
+        var due = r.sv !== (a.version || '') || r.state !== 'saved' || Date.now() - (r.checked || 0) > RECHECK || Date.now() < (r.checked || 0);
         set(a.id, { name: a.name || r.name || a.id, url: a.url, entry: a.entry, v: a.version || '', q: due ? 1 : 0 });
         if (due) kick(gamePage ? 20000 : 1500);
     }

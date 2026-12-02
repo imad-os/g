@@ -1,0 +1,82 @@
+# My PC audit log
+
+A running record of whole-app reviews: what was checked, what was found, what was changed, and the ideas that were
+left for later. Newest audit first. Each audit lists its build and how to re-run its tests.
+
+---
+
+## Audit 1: 2026-12-02 (build 210)
+
+Requested by imad: "check the whole MyPC app for bugs, refinements and improvement opportunities, and keep a log file
+of everything you did".
+
+### How it was checked
+
+- **Baseline**: `node tests/unit-tests.mjs` (all passed) and the full browser suite `node tests/run-tests.mjs`
+  (Playwright, `CHROMIUM_PATH=/opt/pw-browsers/chromium`) on `main` at build 209.
+- **Strings**: a script loaded `js/core/i18n.js` + every `js/core/i18n-*.js` and compared the four languages key by key,
+  then looked for every `I18n.t('...')` / `data-i18n` key used in `js/`, `app.html` and `games/` that is not defined.
+  Result: **en / fr / es / ar are complete (0 keys missing)**; the only "undefined" keys belong to the loader's own
+  string table (`js/boot/loader.js` `T()`), which is correct.
+- **HTML injection**: every `innerHTML` / `insertAdjacentHTML` in `js/` (21 places). All are fixed SVG / icons, QR codes
+  or text that goes through `esc()`; names from the store, radio stations, phones, push notifications and web pages are
+  always set with `textContent`. Nothing to fix.
+- **Timers**: every `setInterval` in `js/` (32). Each one is cleared when its screen / app closes or is a single
+  page-long timer. Nothing to fix.
+- **Unguarded `JSON.parse`**: every call outside a `try` (10). All parse our own data, except NetLink's offer / answer
+  strings (fixed below).
+- **Messages from installed apps** (`js/launcher/game-host.js` `onMsg`, SDK `onMessage`): source and origin checks.
+- **USB file system** (`js/core/usb-fs.js`): path checks before every write / delete.
+- **Zip installs and fast updates** (`js/core/app-zip.js`, `AppUsb.delta`): names that climb out of the folder,
+  zip64, sizes, CRC, the patch check, the final size check. Read through; no bug found.
+- **Cloud**: world records queue (`js/core/world.js`) against `firebase/firestore.rules`, Google token refresh (already
+  shared between parallel requests), backups.
+- **Times saved on the device**: every `Date.now() - <saved time>` comparison (about 50), looking for checks that stop
+  working when a saved time is ahead of the clock.
+- **Service worker** of the web / phone version (`sw.js`).
+- **Dialogs** (`App.confirm` in `js/launcher/main.js`) and who calls them at the same time.
+- **Quiet update restart** (`js/launcher/updater.js`).
+
+### Found and fixed
+
+| # | Where | Problem | Fix |
+|---|-------|---------|-----|
+| 1 | `js/core/world.js` | `score \| 0` turned any score above 2,147,483,647 into a **negative** number. Firestore's rules refuse negative scores, and the queue only moved on after a success, so **one refused record blocked every later world record of that TV for good**. `Infinity` became 0. A game id the rules refuse (capitals, `_`) blocked it the same way, and so did one bad entry already in a game's list. | Scores are whole numbers up to 8e15 (`Math.floor`, never `\| 0`); Infinity, negative scores and ids the rules refuse are never queued; a write refused by the rules (`http 400` / `http 403`) is dropped instead of retried forever; entries the rules would refuse are left out when the list is merged (`ok()`). |
+| 2 | `js/launcher/game-host.js` | `MyPC.score(Infinity)` / non-numbers went into the local top 10. | `submitScore` takes only finite scores >= 0. |
+| 3 | `js/launcher/game-host.js` | `save` and `score` messages were taken from the app's frame **whatever page it showed**: an app that went on to another site (a link) let that site write the app's saved data and post scores. Every other bridge already checked the origin. | `save` and `score` need the app's own origin (`mine(e)`), like the other bridges; `save` needs a string key. |
+| 4 | `js/core/netlink.js` + the same code in `sdk/mypc-sdk.js` | A broken offer / answer string (anyone can write a room request) made `unpack()` **throw at once** instead of rejecting: the host's `RTCPeerConnection` was never closed and the caller got an exception in the middle of its polling. A broken compressed string also left unhandled rejections. | `unpack()` always returns a promise (a broken string = a rejection, the connection is closed by the existing handler); the stream writes have a `.catch`. Both copies stay identical (test in section 31). |
+| 5 | `js/launcher/main.js` | **A second `App.confirm` replaced the first one** while it was open: the first question's answer never came. Example: an app asks for the microphone while My PC asks "Allow notifications?" 1.5 s after the app is ready; the microphone question is lost, the bridge waits forever (no more permission questions on that page) and the app stays paused under the held state. The focus stack also grew by one each time. | A question asked while another is open waits and opens right after the first is answered (`waitingDialogs`). Each one gets its own answer. |
+| 6 | `js/core/usb-fs.js` | `UsbFs.removeAny()` (deletes a folder with everything in it) only refused a whole drive; it relied on every caller to check that the path is inside a plugged drive. | It now checks `inside()` itself (defence in depth: `MyPC.usb.remove`, `MyPC.files`, `AppUsb` all pass drive paths already). |
+| 7 | `sw.js` (web + phone app) | Every `ok` answer was cached, including **206 pieces** of songs / videos (Range requests: `cache.put` fails, unhandled rejection each time) and the **APK** in `downloads/` (megabytes). Offline, **any missing file got `index.html`**, so a missing script was "loaded" as HTML (syntax error instead of a clean failure). | Only whole `200` answers without a Range header are cached, never `downloads/`; offline, only a page (navigation) falls back to `index.html`, anything else fails cleanly. |
+| 8 | 11 places (`backup.js`, `gdrive.js`, `app-live.js`, `app-usb.js`, `bridges.js`, `netmode.js` x2, `radio.js` x3, `dynwall.js`) | Times saved on the device were compared with `Date.now() - saved < N` / `> N`. If the TV's clock was once ahead (a TV that starts before it has the network time, or a time zone fix) and then corrected, the saved time is **in the future**: the daily cloud backup, the Google client refresh, the apps' "newer version" check, the USB copy re-check, the AI services refresh and the network mode check **stopped until that date**, and the radio lists / cloud map stayed "fresh" until then. `push.js` and `main.js syncDue` already handled this. | A saved time ahead of the clock now counts as "due" / "not fresh". |
+| 9 | `js/launcher/updater.js` + `main.js` | The quiet restart for a downloaded update waits for 10 min without use, but "use" only counted `keydown` / pointer / touch / wheel: **a person using only a game controller or the phone controller** on the desktop could see My PC restart under them. | Every action of every device that reaches the router counts as use (`Updater.used()` from `route()`). |
+
+### Tests added
+
+- `node tests/unit-tests.mjs`, **section 12**: world records (2^31+ score, Infinity / negative / bad id never queued,
+  a refused write does not block the next one, offline keeps the queue) and NetLink (a broken offer string rejects and
+  closes the connection). Checked to fail on the code before the fix (4 of 5 checks failed; the 5th is the unchanged
+  offline case).
+- `MYPC_ONLY=audit node tests/run-tests.mjs`, **section 62** (also part of the full run): two questions at once both get
+  their answer in order; `sw.js` in a fake worker: no 206 / APK caching, a missing script offline fails, a page gets the
+  start page.
+
+### Ideas not done (for later)
+
+1. **Saved data over the quota is dropped silently** (`MyPC.save`, 64 KB per app, `game-host.js` `SAVE_QUOTA`): the app
+   is never told. A `save` answer with an error (or an `onError`) would let apps warn the player. Needs an SDK API bump
+   and a GUIDE.md change.
+2. **A shared helper for saved times** (`Clock.age(at)` that returns `Infinity` for a time ahead of the clock) so new code
+   cannot repeat bug 8. The same pattern is still in `js/boot/loader.js` (`boot_bad_build` 30 min retry): that file is in
+   the package, so it changes only with a new .wgt.
+3. **`TODO.md` is out of date**: it still asks for "ES5 / Chromium 56 compatible code" and calls the app "Arcade", while
+   CLAUDE.md says Tizen 8+ / Chrome 108 and "My PC". Worth rewriting or archiving so nobody follows the old rules.
+   `package.json` still has the name `arcade-tv` and an old description.
+4. **The full browser suite is long** (62 sections, one browser, one after the other). Running independent sections in
+   parallel browser contexts (or splitting `run-tests.mjs` by area) would make every change cheaper to check.
+5. **World records rules**: `firestore.rules` caps scores at "int"; a game with huge scores (idle games) is now kept at
+   8e15. If such games come, a `double` field or a string score would be needed.
+6. **Dialogs and Voice Guide**: a question that waits behind another one is only announced when it opens; nothing to
+   do now, but worth a check on a real TV with Voice Guide on.
+7. **Not checked on a real TV** (as before this audit): zip installs, fast updates (`copyFile` of ~2000 files,
+   `UsbFs.list` sizes), USB copy `srcdoc` pages, `MyPC.open` over an app. These remain the riskiest untested parts.
