@@ -61,6 +61,17 @@ of everything you did".
   their answer in order; `sw.js` in a fake worker: no 206 / APK caching, a missing script offline fails, a page gets the
   start page.
 
+### Test results (build 210)
+
+- Unit tests: all pass.
+- Full browser suite: 1,619 checks passed, 5 failed. **3 of them fail the same way on `main` before this audit**
+  (checked in a clean copy of build 209 with `MYPC_ONLY=musicapi`, `calendar`, `clock`): the radio station's `works`
+  field in section 58, the Moroccan holidays source in the calendar section, and the Morocco clock fix (the test browser's
+  own time zone data). The other 2 (MyMusic "Right on the bar moves 10 s forward", Receiver "Stop receiving") pass when
+  their sections run alone (`MYPC_ONLY=music`, `MYPC_ONLY=share`) on both `main` and this build: timing-sensitive in the
+  long run, not caused by these changes.
+- The 3 failures that already existed are worth a look in a later audit (they look like test-environment dates, not app bugs).
+
 ### Ideas not done (for later)
 
 1. **Saved data over the quota is dropped silently** (`MyPC.save`, 64 KB per app, `game-host.js` `SAVE_QUOTA`): the app
