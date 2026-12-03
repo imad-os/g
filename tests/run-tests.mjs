@@ -10302,6 +10302,8 @@ async function quitSaveTests(browser, base) {
         'kept by My PC (over 64 KB: on this TV, IndexedDB) and given back at the next start, even text that looks like HTML ' + JSON.stringify({ after: r.after, best2: r.best2, big2: r.big2 }));
     check(p2.errors.length === 0, 'no page errors ' + p2.errors.join('; '));
     await p2.context().close();
+}
+
 // 63. Control Panel > Installed apps (owner request 2026-12-03): each app's version, install / update dates, USB size and file count,
 // last save + the last 10 behind Save history, Remove downloaded files (saves kept), Delete saved data. MYPC_ONLY=installed
 async function installedAppsTests(browser, base) {
