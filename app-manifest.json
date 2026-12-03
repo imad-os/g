@@ -1,5 +1,5 @@
 {
-  "build": 212,
+  "build": 213,
   "version": "3.0.0",
   "shell": 1,
   "css": [
@@ -47,6 +47,7 @@
     "js/core/app-zip.js",
     "js/core/app-usb.js",
     "js/core/app-data.js",
+    "js/core/save-log.js",
     "js/core/usb-page.js",
     "js/core/app-ls.js",
     "js/core/app-live.js",
@@ -80,6 +81,7 @@
     "js/core/i18n-stt.js",
     "js/core/i18n-open.js",
     "js/core/i18n-gamemode.js",
+    "js/core/i18n-apps.js",
     "js/core/a11y.js",
     "js/core/scores.js",
     "js/core/audio.js",

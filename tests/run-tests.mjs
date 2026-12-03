@@ -404,6 +404,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'quitsave') { await quitSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'installed') { await installedAppsTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'audit') { await auditTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -1506,6 +1507,7 @@ async function main() {
         await frame.evaluate(() => MyPC.save('best', 7));
         await page.waitForTimeout(100);
         check(await page.evaluate(() => Store.get('game_app-star-catcher_data', {}).best === 7), 'MyPC.save stores data in the active profile');
+        check(await page.evaluate(() => { const l = SaveLog.last('star-catcher'); return !!l && l.k === 'best' && l.w === 'save' && Date.now() - l.at < 5000; }), 'and the save is noted for Control Panel > Installed apps (time, key, size)');
         // MyPC.sensors (phones in a sensor mode): the app says which moves it wants; events come back with the player number
         await frame.evaluate(() => { window.__sv = []; window.__sm = []; MyPC.sensors.on('action', (e, p) => __sv.push(e.action + '/' + p)); MyPC.sensors.on('metrics', (m) => __sm.push(m.gait)); MyPC.sensors.on('config', (c) => { window.__scfg = c; }); MyPC.sensors.setup({ moves: ['JUMP', 'DUCK', 'NOPE'], metrics: { hz: 1 } }); });
         await frame.waitForFunction(() => window.__scfg, null, { timeout: 3000 });
@@ -4498,6 +4500,7 @@ async function main() {
     await clockTests(browser, base);
     await auditTests(browser, base);
     await quitSaveTests(browser, base);
+    await installedAppsTests(browser, base);
 
     console.log('42d. remote shortcuts (per profile): Play / Pause = music, Guide = users; Control Panel > Shortcuts; the game menu\'s music button');
     {
@@ -7549,7 +7552,7 @@ MyPC.init({ onInit() {
     check(/^about:/.test(o.url) && /USB copy/.test(o.txt) && Date.now() - t1 < 16000, 'the store answers, the app\'s site does not: the USB copy opens after the 6 s check ' + (Date.now() - t1) + ' ms');
     const runs = await appFrame().evaluate(() => window.__runs).catch(() => 0);
     await page.waitForFunction(() => Store.get('game_app-quest_ls', {}).runs === '2', null, { timeout: 3000 }).catch(() => {});
-    check(runs === 2 && await page.evaluate(() => Store.get('game_app-quest_ls', {}).runs === '2'), 'the USB copy\'s localStorage is kept by My PC between two starts (build 212; before, memory only: every save lost) ' + runs);
+    check(runs === 2 && await page.evaluate(() => Store.get('game_app-quest_ls', {}).runs === '2'), 'the USB copy\'s localStorage is kept by My PC between two starts (build 213; before, memory only: every save lost) ' + runs);
 
     // --- a new version, like a PC (owner 2026-11-28): "Update available"; Later = the installed version from the drive; Update =
     //     progress bar, "Installed", then the new version; saved in a new folder, the unchanged 5 MB file copied, the old one kept
@@ -10200,10 +10203,10 @@ async function auditTests(browser, base) {
         'offline: a missing script fails (never the start page as a script), a page gets the start page');
 }
 
-// 63. Quit saves first (imad 2026-12-03, build 212: "I played a game and it did not save when I pressed Quit in My PC's menu").
+// 64. Quit saves first (imad 2026-12-03, build 213: "I played a game and it did not save when I pressed Quit in My PC's menu").
 // MYPC_ONLY=quitsave.
 async function quitSaveTests(browser, base) {
-    console.log('63. Quit in My PC\'s menu: the app saves first (onSave, its own pagehide / beforeunload, onDestroy), then closes');
+    console.log('64. Quit in My PC\'s menu: the app saves first (onSave, its own pagehide / beforeunload, onDestroy), then closes');
     const APP = 'https://apps.example.test/qs/';
     const mkdoc = (id, order) => ({ id, name: 'Save ' + id, description: 'x', url: APP, entry: APP + 'index.html?mode=' + id, icon: '', type: 'game', version: '1.0.0', enabled: true, order, config: {} });
     const ids = ['qs-promise', 'qs-pagehide', 'qs-destroy', 'qs-slow', 'qs-old'];
@@ -10254,7 +10257,7 @@ async function quitSaveTests(browser, base) {
     o = await quitOne('qs-pagehide');
     check(o.saved.progress && o.saved.progress.how === 'pagehide' && o.ms < 1500, 'a game that saves in its own pagehide listener keeps its progress (' + o.ms + ' ms) ' + JSON.stringify(o.saved));
     o = await quitOne('qs-destroy');
-    check(o.saved.progress && o.saved.progress.how === 'destroy', 'a game that saves in onDestroy keeps its progress (before build 212 the page closed before onDestroy ran) ' + JSON.stringify(o.saved));
+    check(o.saved.progress && o.saved.progress.how === 'destroy', 'a game that saves in onDestroy keeps its progress (before build 213 the page closed before onDestroy ran) ' + JSON.stringify(o.saved));
     o = await quitOne('qs-slow');
     check(o.saved.progress && o.saved.progress.level === 1 && o.ms >= 2500 && o.ms < 5000, 'an onSave that never ends: closed after the 3 s limit, what it saved meanwhile is kept (' + o.ms + ' ms)');
     o = await quitOne('qs-old');
@@ -10299,4 +10302,62 @@ async function quitSaveTests(browser, base) {
         'kept by My PC (over 64 KB: on this TV, IndexedDB) and given back at the next start, even text that looks like HTML ' + JSON.stringify({ after: r.after, best2: r.best2, big2: r.big2 }));
     check(p2.errors.length === 0, 'no page errors ' + p2.errors.join('; '));
     await p2.context().close();
+// 63. Control Panel > Installed apps (owner request 2026-12-03): each app's version, install / update dates, USB size and file count,
+// last save + the last 10 behind Save history, Remove downloaded files (saves kept), Delete saved data. MYPC_ONLY=installed
+async function installedAppsTests(browser, base) {
+    console.log('63. Control Panel > Installed apps: details, save history, remove downloaded files, delete saved data');
+    const page = await newPage(browser, base);
+    await routeHosted(page, { offline: true });
+    const day = Date.UTC(2026, 10, 20, 10, 0), upd = Date.UTC(2026, 11, 1, 9, 30);
+    await page.addInitScript(([day, upd]) => {
+        if (localStorage.getItem('arc_dev_installed')) return;
+        localStorage.setItem('arc_dev_catalog', JSON.stringify([{ id: 'taxi', name: 'Tangier TAXI', type: 'game', version: '2.1.0', url: 'https://imad-os.github.io/g_taxi/', entry: 'https://imad-os.github.io/g_taxi/index.html' }]));
+        localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: 'taxi', at: day }]));
+        localStorage.setItem('arc_dev_appusb', JSON.stringify({ apps: { taxi: { name: 'Tangier TAXI', state: 'saved', sv: '2.1.0', v: '2.1.0', drive: 'SanDisk', total: 52428800, done: 52428800, n: 1873, ins: day, upd: upd, how: 'patch', zip: true, pv: '2.0.0' } } }));
+    }, [day, upd]);
+    await page.goto(base + 'index.html');
+    await page.waitForFunction(() => window.Desktop && document.querySelector('.dicon'), null, { timeout: 15000 });
+    // saves: the same key within 10 s is one entry; 12 different saves keep the last 10
+    const log = await page.evaluate(() => {
+        SaveLog.add('app-taxi', 'save', 'slot1', 100); SaveLog.add('app-taxi', 'save', 'slot1', 120);
+        const one = SaveLog.list('taxi').length;
+        for (let i = 0; i < 12; i++) SaveLog.add('app-taxi', i % 2 ? 'file' : 'save', 'k' + i, 10 * i);
+        Store.set('game_app-taxi_data', { slot1: { lvl: 3 }, opts: { snd: 1 } });
+        return { one, n: SaveLog.list('taxi').length, top: SaveLog.last('app-taxi').k };
+    });
+    check(log.one === 1 && log.n === 10 && log.top === 'k11', 'SaveLog: a repeated save is one entry, 10 are kept, newest first ' + JSON.stringify(log));
+    // the store list (the fake Firestore has no apps): the saved catalog, as offline
+    await page.evaluate(() => { Store.rawSet('arc_dev_catalog', [{ id: 'taxi', name: 'Tangier TAXI', type: 'game', version: '2.1.0', url: 'https://imad-os.github.io/g_taxi/', entry: 'https://imad-os.github.io/g_taxi/index.html' }]); Desktop.setInstalled(Cloud.apps()); });
+    await page.evaluate(() => Win.open('settings', 'apps'));
+    const list = await page.evaluate(() => [...document.querySelectorAll('.set-row')].map((b) => b.textContent));
+    check(await page.evaluate(() => document.querySelector('.set-title').textContent === 'Installed apps'), 'the page is called Installed apps');
+    check(list.some((x) => /Tangier TAXI/.test(x) && /Version 2\.1\.0/.test(x) && /50 MB/.test(x) && /Last saved/.test(x)), 'the list shows each app with its version, size and last save ' + JSON.stringify(list));
+    await page.evaluate(() => [...document.querySelectorAll('.set-row')].find((b) => /Tangier TAXI/.test(b.textContent)).click());
+    const info = await page.evaluate(() => { const o = {}; document.querySelectorAll('.set-info-row').forEach((b) => { o[b.querySelector('.set-row-name').textContent] = b.querySelector('.set-info').textContent + '|' + ((b.querySelector('.set-row-desc') || {}).textContent || ''); }); return o; });
+    check(/2026/.test(info['Installed on']) && /2026/.test(info['Last updated']) && /2\.0\.0/.test(info['Last updated']) && info['Version'].indexOf('2.1.0') === 0, 'dates of installation and of the last update, the version kept for rollback ' + JSON.stringify(info));
+    check(info['Size on USB drive'].indexOf('50 MB') === 0 && info['Number of files'].indexOf('1873') === 0 && info['Storage location'].indexOf('SanDisk') === 0 && /Incremental/.test(info['Installation method']) && info['Source code'].indexOf('github.com/imad-os/g_taxi') === 0,
+        'size on the drive, number of files, drive, method, source code');
+    check(/k11/.test(info['Last saved']) && /2 saved items/.test(info['Saved data']), 'the last save and the saved data');
+    check(await page.evaluate(() => document.querySelectorAll('.set-info-row.set-passive').length > 8), 'information rows are drawn as information (not buttons)');
+    // Save history: the last 10, Back returns to the details on that row
+    await page.evaluate(() => [...document.querySelectorAll('.set-row')].find((b) => /^Save history/.test(b.textContent)).click());
+    check(await page.evaluate(() => document.querySelectorAll('.set-info-row').length === 10 && /Save history$/.test(document.querySelector('.set-title').textContent)), 'Save history lists the last 10 saves');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => /^Save history/.test(document.activeElement.textContent) && /Tangier TAXI$/.test(document.querySelector('.set-title').textContent)), 'Back returns to the app, on Save history');
+    // Remove downloaded files: asks, keeps the saves, the app is installed again at its next opening
+    await page.evaluate(() => [...document.querySelectorAll('.set-row')].find((b) => /^Remove downloaded files/.test(b.textContent)).click());
+    check(await page.evaluate(() => App.dialogOpen() && /Tangier TAXI/.test(document.getElementById('dialog-title').textContent) && document.activeElement.id === 'dialog-no'), 'it asks first (Cancel focused)');
+    await page.evaluate(() => document.getElementById('dialog-yes').click());
+    await page.waitForFunction(() => !AppUsb.details('taxi'), null, { timeout: 3000 }).catch(() => {});
+    check(await page.evaluate(() => !AppUsb.details('taxi') && !!Store.get('game_app-taxi_data', null) && SaveLog.list('taxi').length === 10), 'the downloaded copy is gone, the saves are kept');
+    check(await page.evaluate(() => [...document.querySelectorAll('.set-info-row')].some((b) => /Not stored on a USB drive|no USB storage/.test(b.textContent)) && ![...document.querySelectorAll('.set-row')].some((b) => /^Remove downloaded files/.test(b.textContent))), 'the page shows it is no longer on the drive');
+    // Delete saved data
+    await page.evaluate(() => [...document.querySelectorAll('.set-row')].find((b) => /^Delete saved data/.test(b.textContent)).click());
+    await page.evaluate(() => document.getElementById('dialog-yes').click());
+    await page.waitForTimeout(100);
+    check(await page.evaluate(() => !Store.get('game_app-taxi_data', null) && !SaveLog.list('taxi').length && [...document.querySelectorAll('.set-info-row')].some((b) => /No saves recorded yet/.test(b.textContent))), 'Delete saved data erases this profile\'s saves and their history');
+    await page.keyboard.press('Escape');
+    check(await page.evaluate(() => /Tangier TAXI/.test(document.activeElement.textContent) && document.querySelector('.set-title').textContent === 'Installed apps'), 'Back returns to the list, on the app');
+    check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
+    await page.context().close();
 }

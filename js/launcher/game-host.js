@@ -298,7 +298,7 @@ var GameHost = (function () {
             d = m.data || {};
             if (!said.any) said.any = Date.now();                           // the page runs (the USB copy check below)
             // the USB copy's own files for its fetch() (the SDK asks, API 23); the answer goes straight back to that frame
-            // the USB copy's localStorage: each change kept by My PC (js/core/app-ls.js, build 212), also while it closes
+            // the USB copy's localStorage: each change kept by My PC (js/core/app-ls.js, build 213), also while it closes
             if (m.type === 'ls') { if (usb && mine(e) && typeof AppLs !== 'undefined') AppLs.change(id, d); return; }
             // the app saved what it had to after 'quit' (MyPC.init({ onSave }), API 29): it can close now
             if (m.type === 'bye') { if (mine(e) && byeCb) byeCb(); return; }
@@ -410,7 +410,11 @@ var GameHost = (function () {
                     if (!mine(e) || typeof d.key !== 'string') break;          // a page the frame went on to (another site) cannot write the app's saves
                     var all = Store.get('game_' + id + '_data', {});
                     all[String(d.key)] = d.value;
-                    if (JSON.stringify(all).length <= SAVE_QUOTA) Store.set('game_' + id + '_data', all);
+                    var json = JSON.stringify(all);
+                    if (json.length <= SAVE_QUOTA) {
+                        Store.set('game_' + id + '_data', all);
+                        if (typeof SaveLog !== 'undefined') SaveLog.add(id, 'save', d.key, json.length);   // Control Panel > Installed apps
+                    }
                     break;
                 }
                 case 'score': if (mine(e) && (state === 'running' || state === 'paused' || state === 'closing')) submitScore(id, d.score, { player: d.player, players: d.players }); break;
@@ -439,7 +443,7 @@ var GameHost = (function () {
             resume: function () { send('resume'); vid.resume(); },
             // a push notification's deep link for this app while it runs (MyPC.init({ onLaunch }))
             launch: function (d) { send('launch', d); },
-            // Quit (build 212, imad: "the game did not save when I pressed Quit in My PC's menu"): the app first gets 'quit' (the SDK
+            // Quit (build 213, imad: "the game did not save when I pressed Quit in My PC's menu"): the app first gets 'quit' (the SDK
             // calls onSave and the page's own pagehide / beforeunload listeners) and answers 'bye' once saved; its saves and
             // localStorage changes arrive before that answer. An app that does not answer (an SDK copy older than API 29, or a
             // page with no SDK at all) gets QUIT_OLD_MS for the messages already on their way.
@@ -496,7 +500,7 @@ var GameHost = (function () {
         if (usb) {
             // the TV runs no file:// page in a frame (imad's TV, build 194 / 195): My PC reads the copy's files and builds its page (srcdoc)
             var tb = loadSeq, gb = game, fr = iframe;
-            // its localStorage = what My PC kept for it (js/core/app-ls.js); before build 212 a memory copy, gone at Quit
+            // its localStorage = what My PC kept for it (js/core/app-ls.js); before build 213 a memory copy, gone at Quit
             var lsLoad = typeof AppLs !== 'undefined' ? AppLs.load : function (i, f) { f(null); };
             if (typeof UsbPage !== 'undefined') lsLoad(game.id, function (ls) {
                 if (tb !== loadSeq || game !== gb || iframe !== fr || state !== 'loading') return;
@@ -952,7 +956,7 @@ var GameHost = (function () {
         screenSaver(true);
     }
 
-    // Quit in My PC's menu (and a shortcut that opens something else): the app saves first, then closes (build 212).
+    // Quit in My PC's menu (and a shortcut that opens something else): the app saves first, then closes (build 213).
     // Built-in games save at once (same page: host.save), so only installed apps wait. Nothing answers keys meanwhile.
     function quit() {
         if (state !== 'running' && state !== 'paused') return exit();

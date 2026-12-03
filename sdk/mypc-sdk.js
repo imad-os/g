@@ -383,7 +383,7 @@ var MyPC = (function () {
         if (standalonePaused) { held = {}; releaseAll(); gamepad._release(); call('onPause'); } else call('onResume');
     }
 
-    /* Quit in My PC's menu (API 29, build 212): the app saves BEFORE its page is closed. onSave(why) runs (it may return a Promise:
+    /* Quit in My PC's menu (API 29, build 213): the app saves BEFORE its page is closed. onSave(why) runs (it may return a Promise:
      * My PC waits for it, up to `wait` ms), then the page's own 'pagehide' and 'beforeunload' listeners (games made for a browser
      * save there), then onDestroy, then My PC is told it can close ('bye'). MyPC.save / localStorage / MyPC.files writes made meanwhile arrive first.
      * why = 'quit' | 'background' (My PC went to the background: the TV may close it; nothing is closed and no 'bye'). */

@@ -10,7 +10,7 @@
  *   - first of all a small script (PRELUDE below) that serves the app's own files while it runs: fetch(), the src of
  *     <img> / <audio> / <video> / <source> / <script>, new Audio(url) and audioWorklet.addModule, each read
  *     through My PC ('usbfile' messages, answered by game-host.js) and handed to the page as blob: addresses; and a
- *     localStorage kept by My PC (the frame has no origin of its own; build 212: opts.ls + 'ls' messages, js/core/app-ls.js).
+ *     localStorage kept by My PC (the frame has no origin of its own; build 213: opts.ls + 'ls' messages, js/core/app-ls.js).
  * The frame gets srcdoc with sandbox allow-scripts only (no origin: it can never reach My PC's storage).
  *
  * UsbPage.build(copy, cb(err, html), opts)   copy = AppUsb.find(...) { dir, entry, ... }; opts.ls = the app's saved localStorage
@@ -56,7 +56,7 @@ var UsbPage = (function () {
     function PRELUDE(ROOT, BASE, LS) {
         var W = window, reqs = {}, rid = 0, cache = {};
         // localStorage = what My PC kept for this app and profile (LS); each change goes to My PC at once ('ls', js/core/app-ls.js),
-        // so a game's saves are still there after Quit (build 212). sessionStorage: memory only, like a browser tab
+        // so a game's saves are still there after Quit (build 213). sessionStorage: memory only, like a browser tab
         function memStorage(seed, keep) {
             var d = {}, k0;
             for (k0 in seed) if (Object.prototype.hasOwnProperty.call(seed, k0)) d[k0] = String(seed[k0]);

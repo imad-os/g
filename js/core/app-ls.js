@@ -1,4 +1,4 @@
-/* My PC - the localStorage of an app opened from its copy on a USB drive (owner report 2026-12-03, build 212:
+/* My PC - the localStorage of an app opened from its copy on a USB drive (owner report 2026-12-03, build 213:
  * "I played a game and it did not save when I pressed Quit in My PC's menu").
  *
  * An installed app opens from its USB copy by default (build 194). That page has no origin of its own (srcdoc, sandbox
@@ -13,6 +13,7 @@
  * AppLs.load(id, cb(map))       map = { key: 'text' } ({} when nothing was saved)
  * AppLs.change(id, d)           d = { k, v } | { k, del: 1 } | { clear: 1 } from the page; written ~0.4 s later
  * AppLs.flush(cb)               write what is waiting now (Quit waits for it)
+ * AppLs.forget(id)               delete this profile's copy (Control Panel > Installed apps > Delete saved data)
  */
 var AppLs = (function () {
     'use strict';
@@ -96,7 +97,10 @@ var AppLs = (function () {
     // the app is gone: write what is left, then forget it
     function close(id, cb) { flush(function () { delete open[id]; if (cb) cb(); }); }
 
+    // Control Panel > Installed apps > Delete saved data: this profile's copy goes too
+    function forget(id) { var o = open[id]; if (o) o.map = {}; delete dirty[id]; Store.remove(skey(id)); idbPut(Store.profile() + '|' + id, null, function () {}); }
+
     if (typeof window !== 'undefined') window.addEventListener('pagehide', function () { flush(); });
 
-    return { load: load, change: change, flush: flush, close: close, SMALL: SMALL };
+    return { load: load, change: change, flush: flush, close: close, forget: forget, SMALL: SMALL };
 })();

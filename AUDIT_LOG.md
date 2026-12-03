@@ -5,7 +5,7 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
-## Fix: progress lost on Quit (2026-12-03, build 212, SDK API 29)
+## Fix: progress lost on Quit (2026-12-03, build 213, SDK API 29)
 
 Reported by imad: "I played a game and it did not save when I clicked Quit in My PC's menu over the game".
 
@@ -41,7 +41,7 @@ Reported by imad: "I played a game and it did not save when I clicked Quit in My
 
 ### Tests
 
-- `MYPC_ONLY=quitsave` (section 63): an `onSave` Promise is waited for; saving in `pagehide` and in `onDestroy` keeps the
+- `MYPC_ONLY=quitsave` (section 64): an `onSave` Promise is waited for; saving in `pagehide` and in `onDestroy` keeps the
   progress; an `onSave` that never ends closes after the limit with what it saved; an API 28 app closes after the short
   wait; the USB copy's localStorage goes through My PC (also over 64 KB, text that looks like HTML).
 - `MYPC_ONLY=appusb` (section 54): the real USB copy's localStorage survives a page change between two starts.
@@ -52,6 +52,36 @@ Reported by imad: "I played a game and it did not save when I clicked Quit in My
 - Not proven on a real TV yet (a Quit with a game that saves in `onSave`, and the USB copy's localStorage).
 - The online and USB versions of an app still have separate `localStorage`; only `MyPC.save` is shared. Copying the
   online one into the USB copy would need the app's own page to hand it over (a later SDK call, if wanted).
+## Change log: Installed apps in Control Panel, 2026-12-03 (build 212)
+
+Requested by imad: an "Installed apps" section in Control Panel with, for each app, when it was installed, when it was
+last updated, its size on the USB drive, its file count, the last save and the last 10 saves behind a "More" button,
+plus an option to remove the app's downloaded files so it downloads fresh at the next launch.
+
+### What changed
+
+- **Control Panel > Installed apps** (the page was called "Apps"): each store app with version, size and last save; OK opens
+  its details: Version (and a newer one when known), Type, Installed on, Last updated (+ the version kept for rollback),
+  Runs from, Installation method (release package / individual files / incremental update), Storage location, Size on USB
+  drive, Number of files, Website, Source code (github.io address), Last opened + total time (Playtime), Saved data, Last
+  saved, **Save history** (the last 10, newest first), **Remove downloaded files** (admins; asks first, Cancel focused; saves
+  and the app's MyPC/Data folder are kept; the next opening installs it again with the progress bar) and **Delete saved data**
+  (asks first; this profile's `game_<id>_data` and its history; the USB data folder is kept). Info rows are `set-passive`.
+- `js/core/save-log.js` (`SaveLog`, profile key `save_log`): time, key / path and size of each `MyPC.save` (game-host.js)
+  and each `MyPC.files` write (bridges.js), 10 per app, the same key within 10 s merged. Never the data itself.
+- `AppUsb.details(id)`; the saved record now keeps `n` (files), `ins` (first installed), `upd` (last update), `zip`;
+  `AppUsb.find` copies carry `n` / `how` / `pv` from saved.json (copies installed before build 212 get their count from there).
+  `Cloud.installedAt(id)`. Strings `js/core/i18n-apps.js` (en, fr, es, ar).
+
+### Notes / ideas left
+
+- A player account's cloud copy can bring deleted save data back if another device still has it (accounts merge, they never
+  delete keys); a "delete everywhere" would need the account sync to carry deletions.
+- Only store apps are listed; built-in games could get the same details page later.
+
+### Tests
+
+`MYPC_ONLY=installed node tests/run-tests.mjs` (section 63); the full suite checks that `MyPC.save` is noted (section 26).
 
 ---
 
