@@ -605,6 +605,10 @@
   them again in the Firebase console. Tests use an in-memory Firestore (`fakeFirestore` in
   `tests/run-tests.mjs`); never let tests or scripts reach the real database.
 
+- **Control Panel > Installed apps (owner request 2026-12-03, build 212)**: page `apps` lists store apps; sub `app` = details (dates from
+  `Cloud.installedAt` + `AppUsb.details` / `find`, size, files, method, saves), sub `saves` = Save history (`SaveLog`, js/core/save-log.js,
+  profile key `save_log`, 10 per app, written by game-host `save` and bridges `files` write). Remove downloaded files = `AppUsb.remove` (admin,
+  saves kept); Delete saved data = `game_<id>_data` + its log. Strings `js/core/i18n-apps.js`. Tests: `MYPC_ONLY=installed` (section 63).
 - **Audits (owner request 2026-12-02)**: `AUDIT_LOG.md` = what each whole-app review checked, fixed and left as ideas (newest first);
   add to it at every audit. Rules from audit 1 (build 210): a time saved on the device that is AHEAD of the clock counts as due / not
   fresh (`Date.now() < at`); `App.confirm` while one is open waits its turn (never replaces it); world records are whole numbers

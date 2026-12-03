@@ -57,6 +57,8 @@
         if (sub === 'user' && id === 'accounts') { userRows(out); return out; }
         if (sub === 'padmap' && id === 'gaming') { mapRows(out); return out; }
         if (sub === 'appsets' && id === 'gaming') { appSetsRows(out); return out; }
+        if (sub === 'app' && id === 'apps') { appInfoRows(out); return out; }
+        if (sub === 'saves' && id === 'apps') { savesRows(out); return out; }
         if (sub === 'appset' && id === 'gaming') { appSetRows(out); return out; }
         if (sub === 'padtest' && (id === 'devices' || id === 'gaming')) {
             var tp = testPad();
@@ -113,22 +115,7 @@
                 }
             }
         } else if (id === 'apps') {
-            var inst = Desktop.installed();
-            out.push({ kind: 'text', value: t('installHint') });
-            out.push({ kind: 'action', label: t('openStore'), primary: true, run: function () { Win.open('store'); } });
-            out.push({ kind: 'action', label: t('refreshApps'), run: function () {
-                Cloud.refresh(function (err, list) {
-                    if (!err) Desktop.setInstalled(list);
-                    App.toast(t(err ? 'appsOffline' : 'appsRefreshed'));
-                    if (Win.current() === 'settings') { var f = renderMain(1); if (f) Focus.focus(f); }
-                });
-            } });
-            if (!inst.length) out.push({ kind: 'info', label: t('installedApps'), value: t('noApps') });
-            for (i = 0; i < inst.length; i++) {
-                (function (g) {
-                    out.push({ kind: 'action', label: I18n.pick(g.manifest.title), desc: g.url, run: function () { Desktop.play(g); } });
-                })(inst[i]);
-            }
+            appsRows(out);
         } else if (id === 'accounts') {
             out.push({ kind: 'profile' });
             out.push({ kind: 'select', label: t('theme'), value: function () { return t('th_' + Themes.current()); }, adjust: function (d) {
@@ -630,6 +617,124 @@
         });
     }
 
+    /* ---------- Installed apps (owner request 2026-12-03): each app from the App Store with its version, when it was installed
+     * and last updated, its copy on the USB drive (size, files), its saves (the last one; the last 10 behind Save history),
+     * Remove downloaded files (it downloads again the next time it opens; saves are kept) and Delete save data. ---------- */
+    var infoId = null, infoCopy = null, APPS_FIRST = 3;
+    function infoGame() { var l = Desktop.installed(); for (var i = 0; i < l.length; i++) if (l[i].id === infoId) return l[i]; return null; }
+    function sidOf(id) { return String(id).replace(/^app-/, ''); }
+    function sizeText(n) {
+        n = +n || 0;
+        if (n < 1024) return t('iaBytes').replace('%n', n);
+        if (n < 1048576) return Math.round(n / 1024) + ' KB';
+        if (n < 1073741824) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
+        return (n / 1073741824).toFixed(2) + ' GB';
+    }
+    function whenText(ts) { if (!(ts > 0)) return t('iaUnknown'); var d = new Date(ts); return Desktop.dateText(d, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + Desktop.timeText(d); }
+    function saveData(id) { var v = Store.get('game_' + id + '_data', null); if (!v || typeof v !== 'object') return null; var k = Object.keys(v).length; return k ? { keys: k, bytes: JSON.stringify(v).length } : null; }
+    function repoOf(url) { var m = /^https:\/\/([a-z0-9-]+)\.github\.io\/([^/?#]+)/i.exec(String(url || '')); return m ? 'github.com/' + m[1] + '/' + m[2] : ''; }
+    function saveWhat(e) { return t(e.w === 'file' ? 'iaSaveFile' : 'iaSaveKey').replace('%k', e.k || '-') + ' · ' + sizeText(e.b); }
+    function infoAgain(idx) { if (Win.current() === 'settings' && page === 'apps') { var f = renderMain(idx); if (f) Focus.focus(f); } }
+    function savesAt() { for (var i = 0; i < rows.length; i++) if (rows[i].saves) return i; return 1; }
+
+    function appsRows(out) {
+        var inst = Desktop.installed();
+        out.push({ kind: 'action', label: t('openStore'), primary: true, desc: t('installHint'), run: function () { Win.open('store'); } });
+        out.push({ kind: 'action', label: t('refreshApps'), run: function () {
+            Cloud.refresh(function (err, list) {
+                if (!err) Desktop.setInstalled(list);
+                App.toast(t(err ? 'appsOffline' : 'appsRefreshed'));
+                infoAgain(1);
+            });
+        } });
+        out.push({ kind: 'text', value: inst.length ? t('iaHint') : t('noApps') });
+        for (var i = 0; i < inst.length; i++) {
+            (function (g) {
+                var d = window.AppUsb && AppUsb.details ? AppUsb.details(sidOf(g.id)) : null, parts = [];
+                var v = (d && d.v) || g.remote.version;
+                if (v) parts.push(t('iaVer').replace('%v', v));
+                if (d && d.bytes) parts.push(sizeText(d.bytes));
+                var last = typeof SaveLog !== 'undefined' ? SaveLog.last(g.id) : null;
+                if (last) parts.push(t('iaSavedAt').replace('%s', whenText(last.at)));
+                out.push({ kind: 'action', label: I18n.pick(g.manifest.title), desc: parts.join(' · '), run: function () { openInfo(g.id); } });
+            })(inst[i]);
+        }
+    }
+    function openInfo(id) {
+        sub = 'app'; infoId = id; infoCopy = null;
+        var f = renderMain(1); if (f) Focus.focus(f);
+        // the copy's own saved.json: its file count and dates, also for copies installed before these were kept
+        if (window.AppUsb && AppUsb.supported() && AppUsb.details(sidOf(id))) AppUsb.find(sidOf(id), function (copy) {
+            if (sub !== 'app' || infoId !== id || !copy) return;
+            infoCopy = copy;
+            var c = Focus.current(), idx = c && inMain(c) ? c.getAttribute('data-row') : null, f2 = renderMain(idx === null ? -1 : +idx);
+            if (idx !== null && f2) Focus.focus(f2);
+        });
+    }
+    function appInfoRows(out) {
+        var g = infoGame();
+        out.push({ kind: 'action', label: t('back'), run: function () { leaveSub(); } });
+        if (!g) { out.push({ kind: 'text', value: t('iaGone') }); return; }
+        var id = sidOf(g.id), d = window.AppUsb && AppUsb.details ? AppUsb.details(id) : null, c = infoCopy;
+        var name = I18n.pick(g.manifest.title), onUsb = !!(d && d.state !== 'saving' && d.state !== 'queued' && (d.v || c));
+        var v = (c && c.v) || (d && d.v) || g.remote.version || '';
+        out.push({ kind: 'action', label: t('iaOpen').replace('%s', name), primary: true, run: function () { Desktop.play(g); } });
+        out.push({ kind: 'info', label: t('iaVersion'), value: v || t('iaUnknown'), desc: d && d.nv ? t('iaNewer').replace('%v', d.nv) : '' });
+        out.push({ kind: 'info', label: t('iaType'), value: t(g.kind === 'app' ? 'iaKindApp' : 'iaKindGame') });
+        out.push({ kind: 'info', label: t('iaInstalled'), value: whenText(Cloud.installedAt ? Cloud.installedAt(id) : 0) });
+        var upd = d && d.upd ? d.upd : c && c.pv ? c.at : 0;
+        out.push({ kind: 'info', label: t('iaUpdated'), value: upd ? whenText(upd) : t('iaNotUpdated'), desc: (d && d.pv) || (c && c.pv) ? t('iaPrev').replace('%v', (d && d.pv) || c.pv) : '' });
+        if (typeof GameHost !== 'undefined' && GameHost.runMode) out.push({ kind: 'info', label: t('iaRun'), value: t(GameHost.runMode(g.id) === 'online' ? 'iaRunOnline' : 'iaRunUsb') });
+        if (onUsb) {
+            var how = (c && c.how) || d.how, zip = (c && c.zip) || d.zip;
+            out.push({ kind: 'info', label: t('iaMethod'), value: t(how === 'patch' || how === 'files' || how === 'copy' ? 'iaHowDelta' : zip || how === 'zip' ? 'iaHowZip' : 'iaHowFiles') });
+            out.push({ kind: 'info', label: t('iaDrive'), value: (c && c.drive) || d.drive || t('iaUnknown') });
+            out.push({ kind: 'info', label: t('iaSize'), value: sizeText((c && c.bytes) || d.bytes) });
+            var n = (c && c.n) || d.n;
+            out.push({ kind: 'info', label: t('iaFiles'), value: n ? String(n) : t('iaUnknown') });
+            if (!d.upd && !d.ins && c && c.at) out.push({ kind: 'info', label: t('iaCopied'), value: whenText(c.at) });
+        } else if (d && (d.state === 'saving' || d.state === 'queued')) {
+            out.push({ kind: 'info', label: t('iaDrive'), value: t('iaInstalling') });
+        } else {
+            out.push({ kind: 'info', label: t('iaDrive'), value: t(window.AppUsb && AppUsb.supported() ? 'iaNotOnUsb' : 'iaNoUsbHere') });
+        }
+        if (g.url) out.push({ kind: 'info', label: t('iaSite'), value: g.url.replace(/^https?:\/\//, '').replace(/\/$/, '') });
+        var repo = repoOf(g.url);
+        if (repo) out.push({ kind: 'info', label: t('iaSource'), value: repo });
+        var pt = (Store.get('playtime', {}) || {}).games, pg = pt && pt[g.id];
+        if (pg && pg.at) out.push({ kind: 'info', label: t('iaPlayed'), value: whenText(pg.at), desc: t('iaPlayTotal').replace('%h', Math.floor((pg.s || 0) / 3600)).replace('%m', Math.floor((pg.s || 0) % 3600 / 60)) });
+        // saves: this profile's
+        var sd = saveData(g.id), log = typeof SaveLog !== 'undefined' ? SaveLog.list(g.id) : [];
+        out.push({ kind: 'info', label: t('iaSaveData'), value: sd ? sizeText(sd.bytes) : t('iaNone'), desc: sd ? t('iaSaveKeys').replace('%n', sd.keys) : '' });
+        out.push({ kind: 'info', label: t('iaLastSave'), value: log.length ? whenText(log[0].at) : t('iaNever'), desc: log.length ? saveWhat(log[0]) : '' });
+        if (log.length) out.push({ kind: 'action', saves: true, label: t('iaSaveHistory'), desc: t('iaSaveHistoryDesc').replace('%n', log.length), run: function () { sub = 'saves'; var f = renderMain(1); if (f) Focus.focus(f); } });
+        // remove what was downloaded: it downloads again the next time it opens (owner request 2026-12-03); saves are kept
+        if (onUsb) admin(out, { kind: 'action', label: t('iaRemoveFiles'), desc: t('iaRemoveFilesDesc'), run: function () {
+            App.confirm(t('iaRemoveFilesQ').replace('%s', name), t('iaRemoveFilesText').replace('%n', sizeText((c && c.bytes) || d.bytes)), function () {
+                AppUsb.remove(id, function (e) {
+                    infoCopy = null;
+                    App.toast(t(e ? 'iaRemoveFail' : 'iaRemoved').replace('%s', name), { kind: e ? 'err' : 'ok' });
+                    infoAgain(1);
+                });
+            }, { yes: t('iaRemoveYes'), no: t('cancel') });
+        } });
+        if (sd || log.length) out.push({ kind: 'action', danger: true, label: t('iaDeleteSaves'), desc: t('iaDeleteSavesDesc'), run: function () {
+            App.confirm(t('iaDeleteSavesQ').replace('%s', name), t('iaDeleteSavesText'), function () {
+                Store.remove('game_' + g.id + '_data');
+                if (typeof SaveLog !== 'undefined') SaveLog.clear(g.id);
+                App.toast(t('iaSavesDeleted').replace('%s', name), { kind: 'ok' });
+                infoAgain(1);
+            }, { yes: t('iaDeleteYes'), no: t('cancel') });
+        } });
+    }
+    function savesRows(out) {
+        var g = infoGame(), log = g && typeof SaveLog !== 'undefined' ? SaveLog.list(g.id) : [];
+        out.push({ kind: 'action', label: t('back'), run: function () { leaveSub(); } });
+        if (!log.length) { out.push({ kind: 'text', value: t('iaNever') }); return; }
+        out.push({ kind: 'text', value: t('iaHistoryHint').replace('%n', SaveLog.MAX) });
+        log.forEach(function (e, i) { out.push({ kind: 'info', label: (i + 1) + '. ' + whenText(e.at), value: saveWhat(e) }); });
+    }
+
     /* ---------- roles: what only an administrator changes, Other users (js/core/storage.js) ---------- */
 
     // a row that changes the whole TV: an administrator gets it, a user sees it as "Administrator only"
@@ -855,6 +960,14 @@
             return;
         }
         if (sub === 'user') { sub = 'users'; var f0 = renderMain(1); if (f0) Focus.focus(f0); return; }
+        if (sub === 'saves') { sub = 'app'; renderMain(-1); var fs = main.querySelector('[data-row="' + savesAt() + '"]'); if (fs) Focus.focus(fs); return; }
+        if (sub === 'app') {
+            var il = Desktop.installed(), at3 = 0;
+            for (var q3 = 0; q3 < il.length; q3++) if (il[q3].id === infoId) at3 = q3;
+            sub = null; infoId = null; infoCopy = null;
+            var fi = renderMain(APPS_FIRST + at3); if (fi) Focus.focus(fi);
+            return;
+        }
         if (sub === 'appset') {
             var gl = asSorted(), at2 = 0;
             for (var q = 0; q < gl.length; q++) if (gl[q].id === asId) at2 = q;
@@ -1194,6 +1307,7 @@
         var crumb = { padtest: 'padTest', padmap: 'pmOpen', appsets: 'asEach', appset: 'asEach', phonectrl: 'ctrlTitle' }[sub];
         if (crumb && (page === 'gaming' || page === 'devices')) lbl += ' \u203A ' + t(crumb);
         if (sub === 'appset' && asGame(asId)) lbl += ' \u203A ' + asName(asGame(asId));
+        if ((sub === 'app' || sub === 'saves') && page === 'apps' && infoGame()) lbl += ' \u203A ' + I18n.pick(infoGame().manifest.title) + (sub === 'saves' ? ' \u203A ' + t('iaSaveHistory') : '');
         main.appendChild(el('h3', 'set-title', lbl));
         try { rows = rowsFor(page); } catch (e) { rows = [{ kind: 'text', value: String(e && e.message || e) }]; }   // a broken row never blocks the page
         var target = null;

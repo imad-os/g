@@ -308,7 +308,11 @@ var Bridges = (function () {
             function reply(e, r) { send('files', e ? { rid: d.rid, error: dErr(e) } : { rid: d.rid, result: r === undefined ? null : r }); }
             if (typeof AppData === 'undefined') return reply({ code: 'unsupported', message: 'This My PC is too old. Update My PC (Control Panel > Update).' });
             if (!alive()) return reply({ code: 'not-running', message: 'The app is not running.' });
-            AppData.run(sid(ctx.appId), String(d.op || ''), a, function (e, r) { if (!ctx.dead) reply(e, r); });
+            AppData.run(sid(ctx.appId), String(d.op || ''), a, function (e, r) {
+                // a file written in the app's own folder counts as a save (Control Panel > Installed apps)
+                if (!e && d.op === 'write' && r && typeof SaveLog !== 'undefined') SaveLog.add(ctx.appId, 'file', r.path, r.size);
+                if (!ctx.dead) reply(e, r);
+            });
         }
         function copyRun(d) {
             var a = d.args && typeof d.args === 'object' ? d.args : {}, app = sid(ctx.appId);
