@@ -363,7 +363,7 @@ var App = (function () {
                         GameHost.loadingStatus(v.now + '  ' + Math.round(p * 100) + '%', p);
                     }, function (e) {
                         if (e && e.code === 'nousb') { if (GameHost.loadingSteps) GameHost.loadingSteps(null); openNow(info.version); return done(true); }
-                        if (!e && lastSt && GameHost.loadingSteps) GameHost.loadingSteps(AppUsb.stepsView(lastSt, true).list);
+                        if (!e && lastSt && GameHost.loadingSteps) GameHost.loadingSteps(AppUsb.stepsView((AppUsb.lastSteps && AppUsb.lastSteps(info.id)) || lastSt, true).list);
                         GameHost.loadingStatus(e ? I18n.t('auInstallFail') : I18n.t('auInstalled').replace('%v', info.version), 1, !e);
                         setTimeout(function () {
                             if (!e && mode === 'usb') return openInstalled(info.version);

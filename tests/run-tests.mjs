@@ -9765,7 +9765,7 @@ async function appDeltaTests(browser, base) {
     // --- the TV
     const app = { id: 'bigd', name: 'Big Drive', url: SITE + 'bigd/', entry: SITE + 'bigd/index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 1, config: {} };
     const db = { apps: { bigd: app } };
-    let cur = '1.0.0', hide = {};
+    let cur = '1.0.0', hide = {}, failRaw = 0;
     const gets = [];
     const page = await newPage(browser, base, db);
     const ctx = page.context();
@@ -9794,6 +9794,7 @@ async function appDeltaTests(browser, base) {
     await ctx.route('https://raw.githubusercontent.com/**', (r) => {
         const m = /raw\.githubusercontent\.com\/tester\/bigd\/([0-9a-f]{40})\/(.+)$/.exec(r.request().url());
         gets.push('raw ' + (m ? m[2] : r.request().url()));
+        if (failRaw > 0) { failRaw--; return r.abort('connectionreset'); }
         const b = m && fileAt(m[1], decodeURIComponent(m[2]));
         if (!b) return r.fulfill({ status: 404, headers: H, body: '' });
         serveBuf(r, b, 'application/octet-stream');
@@ -9858,17 +9859,28 @@ async function appDeltaTests(browser, base) {
         '1.0.0 -> 1.1.0 by the patch: every file byte for byte, the removed file left out ' + JSON.stringify([res.e, s.saved && s.saved.how, s.rec.msg]));
     check(!zipGets.length && patchGets.length === 1 && !gets.some((g) => /^(raw|site js|site assets)/.test(g)),
         'only the small patch was downloaded (not the whole zip, no file one by one) ' + JSON.stringify(gets.filter((g) => /^asset|^raw/.test(g))));
-    check(s.list.tree === r2.files.tree && s.saved.prev === key1 && s.top.includes(key1) && !s.top.some((x) => /\.zip$/.test(x)), 'the new file list is saved with the copy; the version before stays for a rollback ' + JSON.stringify([s.saved.key, s.saved.prev, s.top]));
+    const io = await page.evaluate(() => ({ copies: window.__usb.copies || 0, renames: window.__usb.renames || 0 }));
+    check(s.list.tree === r2.files.tree && !s.saved.prev && s.saved.pv === '1.0.0' && JSON.stringify(s.top) === JSON.stringify(['saved.json', s.saved.key]),
+        'updated IN PLACE: the installed folder took the new name (no second copy, no zip, no updating.json left) ' + JSON.stringify([s.saved.key, s.top]));
+    check(io.copies === 0 && io.renames === 1, 'owner 2026-12-03 ("even a 1 MB patch takes long"): not one file copied on the drive, one rename ' + JSON.stringify(io));
     check(JSON.stringify(res.seen) === JSON.stringify(['Checking what changed since version 1.0.0', 'Keeping the 45 files that did not change', 'Downloading the changes (' + (Math.round(p21.size / 1024)) + ' KB)', 'Unpacking the changes', 'Checking that every file is in place', 'Getting it ready to open']),
         'the steps, in order, as the start screen shows them ' + JSON.stringify(res.seen));
     const view = await page.evaluate(() => AppUsb.stepsView(AppUsb._state().st.apps.bigd, true).list.map((x) => x.state + ' ' + x.text));
-    check(/^done Found 3 changed, 1 removed and 45 unchanged files$/.test(view[0]), 'done: the first step says what it found ' + view[0]);
+    check(/^done Found 3 changed, 1 removed and 45 unchanged files( · [\d.]+ s)?$/.test(view[0]), 'done: the first step says what it found ' + view[0]);
 
     // 1.2.0 without patches in the release: only the 2 changed files, one by one from raw.githubusercontent.com at the release's commit
     cur = '1.2.0'; app.version = '1.2.0'; gets.length = 0; hide = { 'mypc-patch-*.zip': 1 };
+    // the line drops in the middle (after the folder took its new name): the next try goes on in the same folder
+    failRaw = 1;
+    const cut = await install('1.2.0');
+    const mid = await page.evaluate((D) => ({ mark: window.__usb.text(D + '/MyPC/Apps/bigd/updating.json'), renames: window.__usb.renames || 0 }), D);
+    // the files fetched over both tries (one saved before the cut is not asked again)
     res = await install('1.2.0');
+    const after = await page.evaluate(() => window.__usb.renames || 0);
+    check(/^network/.test(cut.e || '') && /"to":"v1\.2\.0-/.test(mid.mark || '') && after === mid.renames,
+        'a stopped fast update goes on in the folder already renamed (updating.json), nothing renamed or copied again ' + JSON.stringify([cut.e, mid, after]));
     s = await state();
-    check(!res.e && s.saved.how === 'files' && same(s, sums3) && JSON.stringify(gets.filter((g) => /^raw/.test(g)).sort()) === JSON.stringify(['raw js/util.js', 'raw mypc-app.json'])
+    check(!res.e && s.saved.how === 'files' && same(s, sums3) && JSON.stringify([...new Set(gets.filter((g) => /^raw/.test(g)))].sort()) === JSON.stringify(['raw js/util.js', 'raw mypc-app.json'])
         && !gets.some((g) => /mypc-app\.zip|mypc-patch-/.test(g)),
         'no patch: the changed files one by one (raw.githubusercontent at the commit), still not the whole zip ' + JSON.stringify([res.e, s.saved && s.saved.how, gets.filter((g) => /^raw|^asset/.test(g))]));
     check(res.seen.some((x) => /^Downloading 2 changed files/.test(x)), 'its step: "Downloading 2 changed files" ' + JSON.stringify(res.seen));
@@ -9903,9 +9915,9 @@ async function appDeltaTests(browser, base) {
     const fin = await page.evaluate(() => ({ s: document.querySelector('#game-loading .gl-status').textContent, steps: [...document.querySelectorAll('#game-loading-steps li')].map((li) => li.className.replace('gl-step gl-step-', '') + ' ' + li.textContent) }));
     if (process.env.MYPC_SHOTS) await page.screenshot({ path: path.join(process.env.MYPC_SHOTS, 'delta-steps-done.png') });
     s = await state();
-    check(/Installed · version 1\.4\.0/.test(fin.s) && fin.steps.length === 6 && fin.steps.every((x) => /^done /.test(x)) && /^done Found 2 changed, 0 removed and 46 unchanged files$/.test(fin.steps[0]) && s.saved.how === 'patch' && same(s, sums5),
+    check(/Installed · version 1\.4\.0/.test(fin.s) && fin.steps.length === 6 && fin.steps.every((x) => /^done /.test(x)) && /^done Found 2 changed, 0 removed and 46 unchanged files( · [\d.]+ s)?$/.test(fin.steps[0]) && s.saved.how === 'patch' && same(s, sums5),
         'start screen: the steps listed under the status line and all ticked when installed ' + JSON.stringify([fin.s, fin.steps, s.saved && s.saved.how]));
-    check(stepsSeen.some((k) => /now Keeping the 46 files/.test(k)) && stepsSeen.some((k) => /done Checking|done Found/.test(k)), 'start screen: each step shown while it runs (' + stepsSeen.length + ' changes seen)');
+    check(stepsSeen.some((k) => /(^|\|)now /.test(k)) && stepsSeen.some((k) => /done Checking|done Found/.test(k)), 'start screen: each step shown while it runs (' + stepsSeen.length + ' changes seen)');
     void ls; void r3;
     await page.context().close();
     relSrv.close();

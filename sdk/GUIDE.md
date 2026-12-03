@@ -1968,14 +1968,16 @@ When a player has version A installed on a USB drive and opens the app (or the A
 
 1. **Checks what changed**: reads the new `mypc-files.json` and the installed version's own list (kept with the copy as
    `<copy>/__mypc/files.json` since build 209; a copy installed earlier uses its release's `mypc-files.json` from GitHub).
-2. **Keeps the files that did not change**: copies them on the drive into the new version's folder (no download).
-   Files the new version no longer has are simply not copied.
+2. **Keeps the files that did not change**: the installed folder simply takes the new version's name (ONE rename on the
+   drive, no file copied, nothing downloaded; since build 214, before that every unchanged file was copied, which took
+   minutes for 2000 files even for a 1 MB patch). A note `<id>/updating.json` says an update is under way, so a lost
+   connection goes on in the same folder at the next try. Files the new version no longer has are removed.
 3. **The changes**: downloads the patch from A (small) and unpacks it over them, checking each file (size + CRC-32).
    No patch for A (A is older than the 10 newest versions, or the patch is missing): the changed files are downloaded one by one
    from `raw.githubusercontent.com/<repo>/<commit>/` (exactly the release's commit), as long as there are 300 or fewer and they
    are at most half of the app; else the **whole zip** (section 27).
-4. **Checks every file is in place** with its size, then saves the new list next to the copy and switches to it (`saved.json`),
-   as always. The version before stays for a rollback.
+4. **Checks the changed files are in place** with their size, then saves the new list next to the copy and switches to it
+   (`saved.json`). An update made this way keeps no older copy for a rollback (the whole-zip and file-by-file installs still do).
 
 Anything that does not fit (no list of the installed version, a patch for other files, a file missing or of the wrong size
 after the update) = the whole zip, as before. A lost connection or a removed drive = tried again later (nothing switches to a
@@ -1983,7 +1985,8 @@ half-made copy). There is no hashing of your 80 MB on the TV: the list's sizes a
 
 **The start screen shows each step** while the player waits ("Checking what changed since version 1.1.5", "Keeping the 1980
 files that did not change", "Downloading the changes (3.2 MB)", "Unpacking the changes", "Checking that every file is in place",
-"Getting it ready to open"), ticked one by one, with the running step's % in the status line. A first install shows "Downloading
+"Getting it ready to open"), ticked one by one, with the running step's % in the status line. Each ticked step shows how long it took (for example
+"· 2.4 s"), and the list stays on screen for a moment once it is done, so a slow step can be told. A first install shows "Downloading
 the whole app", "Unpacking the app".
 
 ### Rules

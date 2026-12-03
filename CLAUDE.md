@@ -507,8 +507,10 @@
   Tests: `MYPC_ONLY=appzip` (section 60; the release redirect is a real local server, routes do not see redirected requests).
 - **Fast updates of big apps (owner request 2026-12-02, build 209)**: the same workflow also attaches `mypc-files.json` (path, git sha,
   size, commit, dir) and `mypc-patch-<old tree 12>.zip` from each of the last 10 versions (only changed / added files + `mypc-patch.json`;
-  none when > 60% changed). `AppUsb` `delta()` for a `"zip": true` app with an installed copy: unchanged files copied on the drive into
-  the new key folder, the patch unpacked over them (`AppZip` `keepPrefix`), or <= 300 changed files from raw.githubusercontent at the
+  none when > 60% changed). `AppUsb` `delta()` for a `"zip": true` app with an installed copy: **build 214 (imad 2026-12-03:
+  "a 1 MB patch still takes long, steps 2 and 3 slowest")** the installed folder is RENAMED to the new key (one `UsbFs.rename`, no copyFile
+  per file, no rollback copy; mark `<id>/updating.json` { from, to } = a cut update goes on in that folder; a changed file is deleted before
+  it is fetched; only changed files checked; progress written at most every 250 ms; each step's time `tm` on the start screen), the patch unpacked over them (`AppZip` `keepPrefix`), or <= 300 changed files from raw.githubusercontent at the
   commit, removed files never copied, every file checked by size (`UsbFs.list`), new list saved as `<copy>/__mypc/files.json`; anything
   off = the whole zip, SOFT codes (network, drive gone...) = later. `"delta": false` = never. Steps (`plan` / `step` / `sp` / `sx` in
   `arc_dev_appusb`, `AppUsb.stepsView`) shown on the start screen (`GameHost.loadingSteps`, `#game-loading-steps`). GUIDE.md section 28.
