@@ -403,6 +403,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'speedy') { await speedyTests(browser, base); await speedyDriveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'quitsave') { await quitSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'audit') { await auditTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'input') { await inputTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'appusb') { await appUsbTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4496,6 +4497,7 @@ async function main() {
     await calendarTests(browser, base);
     await clockTests(browser, base);
     await auditTests(browser, base);
+    await quitSaveTests(browser, base);
 
     console.log('42d. remote shortcuts (per profile): Play / Pause = music, Guide = users; Control Panel > Shortcuts; the game menu\'s music button');
     {
@@ -7418,6 +7420,7 @@ async function appUsbTests(browser, base) {
 MyPC.init({ onInit() {
     Promise.all([fetch('data/level.json?v=1').then((r) => r.json()), fetch('data/big.bin').then((r) => r.arrayBuffer()), fetch('data/none.json').then((r) => r.status)]).then(([l, b, s404]) => {
         localStorage.setItem('k', 'v');
+        if (MyPC.offline) { window.__runs = +(localStorage.getItem('runs') || 0) + 1; localStorage.setItem('runs', String(window.__runs)); }
         document.getElementById('d').textContent = 'Level ' + l.name + ' · ' + b.byteLength + ' bytes · ' + (MyPC.offline ? 'USB copy' : 'online') + ' · v' + window.__ver + ' · ' + s404 + ' · ' + localStorage.getItem('k');
         window.__ok = 1; MyPC.ready();
     }).catch((e) => { document.getElementById('d').textContent = 'ERR ' + e; MyPC.ready(); });
@@ -7534,7 +7537,7 @@ MyPC.init({ onInit() {
     o = await open();
     const frameInfo = await page.evaluate(() => { const f = document.querySelector('#game-frame-box iframe'); return f ? f.getAttribute('sandbox') : ''; });
     check(o.state === 'running' && /^about:/.test(o.url) && /USB copy · v1\.0\.0/.test(o.txt), 'no internet: the copy saved on the USB drive opens ' + o.url);
-    check(/^Level Forest · 5242883 bytes · USB copy · v1\.0\.0 · 404 · v$/.test(o.txt), 'the USB copy runs: its fetch() reads the drive (5 MB file, a missing file = 404), MyPC.offline, a memory localStorage: ' + o.txt);
+    check(/^Level Forest · 5242883 bytes · USB copy · v1\.0\.0 · 404 · v$/.test(o.txt), 'the USB copy runs: its fetch() reads the drive (5 MB file, a missing file = 404), MyPC.offline, a localStorage: ' + o.txt);
     check(/No internet: Quest opened from the copy saved on USB A1 \(version 1\.0\.0\)/.test(o.toast) && frameInfo === 'allow-scripts allow-pointer-lock', 'a card says so; the copy has no origin of its own (no allow-same-origin) ' + JSON.stringify([o.toast, frameInfo]));
     console.log('    (opened from the USB drive ' + (Date.now() - t0) + ' ms after the page change)');
     await shot('2-offline-usb-copy');
@@ -7544,6 +7547,9 @@ MyPC.init({ onInit() {
     const t1 = Date.now();
     o = await open();
     check(/^about:/.test(o.url) && /USB copy/.test(o.txt) && Date.now() - t1 < 16000, 'the store answers, the app\'s site does not: the USB copy opens after the 6 s check ' + (Date.now() - t1) + ' ms');
+    const runs = await appFrame().evaluate(() => window.__runs).catch(() => 0);
+    await page.waitForFunction(() => Store.get('game_app-quest_ls', {}).runs === '2', null, { timeout: 3000 }).catch(() => {});
+    check(runs === 2 && await page.evaluate(() => Store.get('game_app-quest_ls', {}).runs === '2'), 'the USB copy\'s localStorage is kept by My PC between two starts (build 212; before, memory only: every save lost) ' + runs);
 
     // --- a new version, like a PC (owner 2026-11-28): "Update available"; Later = the installed version from the drive; Update =
     //     progress bar, "Installed", then the new version; saved in a new folder, the unchanged 5 MB file copied, the old one kept
@@ -9960,7 +9966,7 @@ async function appFilesTests(browser, base) {
         return out;
     });
     const tree = await page.evaluate((D) => { const t = window.__usb.tree; return { keys: Object.keys(t).filter((k) => k.indexOf(D + '/MyPC/Data/') === 0).sort(), log: window.__usb.text(D + '/MyPC/Data/notes2/log.txt'), secret: window.__usb.text(D + '/MyPC/Data/other/secret.txt'), escape: Object.keys(t).filter((k) => /escape/.test(k)) }; }, D);
-    check(r1.api === 28 && r1.br === 1 && r1.av === true && r1.info.drive && !/opt\/media/.test(JSON.stringify(r1.info)) && Array.isArray(r1.empty) && !r1.empty.length,
+    check(r1.api >= 28 && r1.br === 1 && r1.av === true && r1.info.drive && !/opt\/media/.test(JSON.stringify(r1.info)) && Array.isArray(r1.empty) && !r1.empty.length,
         'API 28: MyPC.files is there on the TV with a USB drive; a folder not made yet lists empty; info() names the drive, not its path ' + JSON.stringify([r1.api, r1.br, r1.av, r1.info, r1.empty]));
     check(r1.w1.path === '/saves/slot1.json' && r1.r1.level === 3 && r1.r1.name === 'Forest' && r1.r2 === 'bad-request' && tree.keys.indexOf(D + '/MyPC/Data/notes2/data/big.bin') >= 0,
         'writeJson / readJson: the app writes "/saves/slot1.json", it is in MyPC/Data/notes2/saves on the drive; "saves/slot1.json" is the same file; any ".." is refused ' + JSON.stringify([r1.w1, r1.r1, r1.r2]));
@@ -10047,7 +10053,7 @@ MyPC.init({ onInit() { MyPC.ready(); window.__ok = 1; }, onDestroy() {} });</scr
 
     const r0 = await app.evaluate(async () => ({ api: MyPC.apiLevel, br: MyPC.info().bridges.music, lists: await MyPC.music.playlists(), favs: await MyPC.music.stations(), st: await MyPC.music.state(),
         tr: await MyPC.music.tracks('Lroad'), fold: await MyPC.music.tracks('Lfold'), none: await MyPC.music.tracks('nope').then(() => 'ok', (e) => e.code) }));
-    check(r0.api === 27 && r0.br === 1 && r0.lists.length === 2 && r0.lists[0].id === 'Lroad' && r0.lists[0].kind === 'songs' && r0.lists[0].count === 3 && r0.lists[1].kind === 'folder' && r0.lists[1].count === null
+    check(r0.api >= 27 && r0.br === 1 && r0.lists.length === 2 && r0.lists[0].id === 'Lroad' && r0.lists[0].kind === 'songs' && r0.lists[0].count === 3 && r0.lists[1].kind === 'folder' && r0.lists[1].count === null
         && r0.favs.length === 2 && r0.favs[0].id === 'st-1' && r0.favs[0].name === 'Radio Atlas' && r0.favs[0].logo === 'https://logo.test/atlas.png' && r0.favs[0].bitrate === 128 && !('u' in r0.favs[0])
         && r0.st.has === false && r0.st.playing === false && r0.none === 'not-found',
         'API 27: playlists (songs / folder) and favourite stations come as plain JSON (no stream address); nothing plays yet; an unknown playlist is "not-found" ' + JSON.stringify({ lists: r0.lists, f: r0.favs[0], st: r0.st }));
@@ -10192,4 +10198,105 @@ async function auditTests(browser, base) {
     net = null;
     check(await run(req('https://pc.geekspro.us/js/core/missing.js')) === 'ERROR' && await run(req('https://pc.geekspro.us/?play=x', { mode: 'navigate' })) === 'INDEX',
         'offline: a missing script fails (never the start page as a script), a page gets the start page');
+}
+
+// 63. Quit saves first (imad 2026-12-03, build 212: "I played a game and it did not save when I pressed Quit in My PC's menu").
+// MYPC_ONLY=quitsave.
+async function quitSaveTests(browser, base) {
+    console.log('63. Quit in My PC\'s menu: the app saves first (onSave, its own pagehide / beforeunload, onDestroy), then closes');
+    const APP = 'https://apps.example.test/qs/';
+    const mkdoc = (id, order) => ({ id, name: 'Save ' + id, description: 'x', url: APP, entry: APP + 'index.html?mode=' + id, icon: '', type: 'game', version: '1.0.0', enabled: true, order, config: {} });
+    const ids = ['qs-promise', 'qs-pagehide', 'qs-destroy', 'qs-slow', 'qs-old'];
+    const db = { apps: {} };
+    ids.forEach((id, i) => { db.apps[id] = mkdoc(id, i); });
+    const APPHTML = `<!doctype html><meta charset=utf-8><body style="background:#246;color:#fff;font:40px sans-serif"><div id=t>app</div><script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>
+        var mode = (/mode=([\\w-]+)/.exec(location.search) || [])[1], level = 7;
+        var h = { onInit: function () { MyPC.ready(); }, onStart: function () {}, onPause: function () {}, onResume: function () {}, onDestroy: function () {} };
+        // saves after a wait (a MyPC.files write, say): My PC waits for the Promise
+        if (mode === 'qs-promise') h.onSave = function (why) { return new Promise(function (ok) { setTimeout(function () { MyPC.save('progress', { level: level, why: why }); ok(); }, 300); }); };
+        // a game made for a browser: it saves in its own pagehide listener
+        if (mode === 'qs-pagehide') window.addEventListener('pagehide', function () { MyPC.save('progress', { level: level, how: 'pagehide' }); });
+        // it saves in onDestroy
+        if (mode === 'qs-destroy') h.onDestroy = function () { MyPC.save('progress', { level: level, how: 'destroy' }); };
+        // never finishes: My PC closes it after its limit anyway
+        if (mode === 'qs-slow') h.onSave = function () { MyPC.save('progress', { level: 1 }); return new Promise(function () {}); };
+        MyPC.init(h);
+    <\/script>`;
+    const page = await newPage(browser, base, db);
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    // an SDK copy older than API 29 (never answers 'quit'): its own hello says API 28
+    const OLDHTML = `<!doctype html><meta charset=utf-8><body>old<script>
+        parent.postMessage({ mypc: 1, type: 'hello', data: { sdk: 1, sdkApi: 28 } }, '*');
+        addEventListener('message', function (e) { if (e.data && e.data.type === 'init') { parent.postMessage({ mypc: 1, type: 'ready', data: null }, '*'); window.MyPC = { info: function () { return 1; } }; } });
+    <\/script>`;
+    await page.context().route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: /mode=qs-old/.test(r.request().url()) ? OLDHTML : APPHTML }));
+    await page.addInitScript((list) => { if (window.top !== window) return; if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify(list.map((a) => ({ id: a.id, at: 1 })))); localStorage.setItem('arc_dev_catalog', JSON.stringify(list)); } }, Object.values(db.apps));
+    const quitOne = async (id) => {
+        await page.goto(base + 'index.html?play=app-' + id);
+        await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 });
+        const f = page.frames().find((x) => x.url().indexOf(APP) === 0);
+        await f.waitForFunction(() => window.MyPC && MyPC.info());
+        await tvMenu(page);
+        await page.waitForFunction(() => !document.getElementById('pause').hidden);
+        await page.waitForTimeout(650);
+        const t = Date.now();
+        await page.evaluate(() => { window.__states = []; const b = document.querySelectorAll('#pause-items button'); b[b.length - 1].click(); window.__states.push(GameHost.state()); });
+        const mid = await page.evaluate(() => ({ st: GameHost.state(), menu: !document.getElementById('pause').hidden })).catch(() => ({ st: 'gone' }));
+        await page.waitForURL(new RegExp('from=app-' + id), { timeout: 10000 });
+        const ms = Date.now() - t;
+        await page.waitForFunction(() => window.Desktop && document.querySelector('.dicon'), null, { timeout: 15000 });
+        return { ms, mid, saved: await page.evaluate((id) => Store.get('game_app-' + id + '_data', {}), id) };
+    };
+    let o = await quitOne('qs-promise');
+    check(o.mid.st === 'closing' && !o.mid.menu && o.saved.progress && o.saved.progress.level === 7 && o.saved.progress.why === 'quit' && o.ms >= 250 && o.ms < 2500,
+        'onSave(\'quit\') returning a Promise: My PC waits for it (menu gone, "closing"), the save is kept, then the desktop (' + o.ms + ' ms) ' + JSON.stringify(o));
+    o = await quitOne('qs-pagehide');
+    check(o.saved.progress && o.saved.progress.how === 'pagehide' && o.ms < 1500, 'a game that saves in its own pagehide listener keeps its progress (' + o.ms + ' ms) ' + JSON.stringify(o.saved));
+    o = await quitOne('qs-destroy');
+    check(o.saved.progress && o.saved.progress.how === 'destroy', 'a game that saves in onDestroy keeps its progress (before build 212 the page closed before onDestroy ran) ' + JSON.stringify(o.saved));
+    o = await quitOne('qs-slow');
+    check(o.saved.progress && o.saved.progress.level === 1 && o.ms >= 2500 && o.ms < 5000, 'an onSave that never ends: closed after the 3 s limit, what it saved meanwhile is kept (' + o.ms + ' ms)');
+    o = await quitOne('qs-old');
+    check(o.ms < 1500, 'an app that does not answer \'quit\' (older SDK copy): closed after a short wait (' + o.ms + ' ms)');
+    const saving = await page.evaluate(() => ['en', 'fr', 'es', 'ar'].map((l) => { const was = I18n.lang(); I18n.setLang(l); const t = I18n.t('saving'); I18n.setLang(was); return t; }));
+    check(saving.every((s) => s && s !== 'saving') && new Set(saving).size === 4, '"Saving..." in the 4 languages ' + JSON.stringify(saving));
+    check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
+    await page.context().close();
+
+    // the USB copy's localStorage (a page with no origin): kept by My PC, seeded at the next start, and never mixed between profiles
+    const p2 = await newPage(browser, base, {});
+    await routeHosted(p2, { offline: true });
+    await p2.goto(base + 'index.html');
+    await p2.waitForFunction(() => window.Desktop && document.querySelector('.dicon'), null, { timeout: 15000 });
+    const r = await p2.evaluate(async () => {
+        const copy = { dir: '/x', entry: 'index.html' };
+        const real = AppUsb.readFile;
+        AppUsb.readFile = (c, rel, cb) => cb(null, new TextEncoder().encode('<!doctype html><html><head></head><body><script>window.__got = localStorage.getItem("best") + "|" + localStorage.getItem("odd") + "|" + sessionStorage.getItem("best"); localStorage.setItem("best", "42"); localStorage.setItem("big", "' + 'x'.repeat(70000) + '"); localStorage.removeItem("gone");<\/script></body></html>').buffer);
+        const build = (ls) => new Promise((ok) => UsbPage.build(copy, (e, html) => ok(html), { ls }));
+        const seen = [];
+        const show = (html) => new Promise((ok) => {
+            const fr = document.createElement('iframe');
+            fr.setAttribute('sandbox', 'allow-scripts');
+            const on = (e) => { if (e.source === fr.contentWindow && e.data && e.data.type === 'ls') { seen.push(e.data.data); AppLs.change('app-usbls', e.data.data); } };
+            window.addEventListener('message', on);
+            fr.srcdoc = html; document.body.appendChild(fr);
+            setTimeout(() => { window.removeEventListener('message', on); fr.remove(); ok(); }, 600);
+        });
+        Store.set('game_app-usbls_ls', { best: '10', odd: '</script><!--', gone: '1' });
+        const ls = await new Promise((ok) => AppLs.load('app-usbls', ok));
+        const html = await build(ls);
+        await show(html);
+        await new Promise((ok) => AppLs.flush(ok));
+        const after = Store.get('game_app-usbls_ls', null);
+        const ls2 = await new Promise((ok) => AppLs.load('app-usbls', ok));
+        await new Promise((ok) => AppLs.close('app-usbls', ok));
+        AppUsb.readFile = real;
+        return { seen: seen.map((d) => (d.k || '') + (d.del ? '-' : '=')), after, best2: ls2.best, big2: (ls2.big || '').length, odd2: ls2.odd, gone2: ls2.gone };
+    });
+    check(JSON.stringify(r.seen) === JSON.stringify(['best=', 'big=', 'gone-']), 'the USB copy\'s localStorage changes reach My PC one by one ' + JSON.stringify(r.seen));
+    check(r.after && r.after.idb > 70000 && r.best2 === '42' && r.big2 === 70000 && r.odd2 === '</script><!--' && r.gone2 === undefined,
+        'kept by My PC (over 64 KB: on this TV, IndexedDB) and given back at the next start, even text that looks like HTML ' + JSON.stringify({ after: r.after, best2: r.best2, big2: r.big2 }));
+    check(p2.errors.length === 0, 'no page errors ' + p2.errors.join('; '));
+    await p2.context().close();
 }

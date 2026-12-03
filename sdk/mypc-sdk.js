@@ -10,6 +10,7 @@
  *       onPause:   function () { ...stop the loop, mute... },
  *       onResume:  function () { ...restart the loop... },
  *       onDestroy: function () { ...stop everything, close the AudioContext... },
+ *       onSave:    function (why) { ...MyPC.save(...) now; may return a Promise... },  // API 29: Quit ('quit') / background
  *       onInput:   function (action, pressed, repeat, dev) { ... },  // optional
  *       onMenu:    function (id) { ... }                            // optional, see setMenu()
  *   });
@@ -41,12 +42,12 @@
 var MyPC = (function () {
     'use strict';
 
-    var VERSION = 1, API = 28, HELLO_WAIT = 1200;
+    var VERSION = 1, API = 29, HELLO_WAIT = 1200;
     var handlers = {}, info = null, data = {}, started = false, destroyed = false, isReady = false;
     var hosted = false, hostWin = null, hostOrigin = '*', helloTimer = 0;
     var down = {};                       // action -> number of keys / buttons holding it
     var menuItems = [];
-    var standalonePaused = false, uiBlock = false, ownBack = false;
+    var standalonePaused = false, uiBlock = false, ownBack = false, quitting = false;
 
     /* ---------------- the copy saved on a USB drive (API 23) ----------------
      * My PC saves installed apps on a plugged USB drive and opens that copy ONLY when the internet does not work, as
@@ -321,11 +322,9 @@ var MyPC = (function () {
             case 'start': if (!started) { started = true; call('onStart'); } break;
             case 'pause': releaseAll(); gamepad._release(); call('onPause'); freeze(); break;
             case 'resume': thaw(function () { call('onResume'); }); break;
-            case 'destroy':
-                if (destroyed) return;
-                destroyed = true; frozen = false; heldRaf = []; frozenMedia = []; frozenCtx = []; releaseAll(); gamepad._stop(); mic._stop(); stt._stop();
-                call('onDestroy');
-                break;
+            case 'quit': saveThen(d && +d.wait > 0 ? Math.min(+d.wait, 10000) : 2700, 'quit', function () { post('bye'); }); break;
+            case 'flush': saveThen(0, 'background', null); break;
+            case 'destroy': destroyNow(); break;
             case 'input': setInput(d.action, !!d.pressed, d.repeat, d.dev); break;
             case 'menu': call('onMenu', d.id); break;
             case 'volume': if (info) { info.volume = d; call('onVolume', d); } break;
@@ -382,6 +381,33 @@ var MyPC = (function () {
         if (!started) return;
         standalonePaused = !standalonePaused;
         if (standalonePaused) { held = {}; releaseAll(); gamepad._release(); call('onPause'); } else call('onResume');
+    }
+
+    /* Quit in My PC's menu (API 29, build 212): the app saves BEFORE its page is closed. onSave(why) runs (it may return a Promise:
+     * My PC waits for it, up to `wait` ms), then the page's own 'pagehide' and 'beforeunload' listeners (games made for a browser
+     * save there), then onDestroy, then My PC is told it can close ('bye'). MyPC.save / localStorage / MyPC.files writes made meanwhile arrive first.
+     * why = 'quit' | 'background' (My PC went to the background: the TV may close it; nothing is closed and no 'bye'). */
+    function destroyNow() {
+        if (destroyed) return;
+        destroyed = true; frozen = false; heldRaf = []; frozenMedia = []; frozenCtx = []; releaseAll(); gamepad._stop(); mic._stop(); stt._stop();
+        call('onDestroy');
+    }
+    function saveThen(wait, why, then) {
+        if (destroyed || (why === 'quit' && quitting)) return;
+        if (why === 'quit') quitting = true;
+        var r, done = false;
+        // Quit: then the page's own listeners and onDestroy (games that save there keep their progress too), then 'bye'
+        function end() { if (done) return; done = true; if (why === 'quit') { pageEvents(); destroyNow(); } if (then) then(); }
+        r = call('onSave', why);
+        if (r && typeof r.then === 'function' && then) { r.then(end, end); setTimeout(end, wait); }
+        else end();
+    }
+    function pageEvents() {
+        ['pagehide', 'beforeunload'].forEach(function (n) {
+            var ev;
+            try { ev = n === 'pagehide' && typeof PageTransitionEvent === 'function' ? new PageTransitionEvent(n, { persisted: false }) : new Event(n, { cancelable: n === 'beforeunload' }); } catch (e) { return; }
+            try { window.dispatchEvent(ev); } catch (e2) {}
+        });
     }
 
     function goStandalone() {

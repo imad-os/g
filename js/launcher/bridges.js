@@ -104,7 +104,7 @@ var Bridges = (function () {
         var lan = cfg.lan === true;
 
         function send(type, d) { if (!ctx.dead) o.send(type, d, buffers(d)); }
-        function alive() { var s = o.state(); return s === 'running' || s === 'paused' || s === 'loading'; }
+        function alive() { var s = o.state(); return s === 'running' || s === 'paused' || s === 'loading' || s === 'closing'; }     // closing: Quit, the app saving (MyPC.files, MyPC.drive...)
 
         function net(d) {
             if (d.op === 'abort') { if (nets[d.rid]) nets[d.rid].abort(); return; }
