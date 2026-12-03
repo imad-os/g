@@ -9,11 +9,11 @@
  *   - a <base> on an address that does not exist (https://mypc-usb.invalid/...), so the app's relative paths stay paths;
  *   - first of all a small script (PRELUDE below) that serves the app's own files while it runs: fetch(), the src of
  *     <img> / <audio> / <video> / <source> / <script>, new Audio(url) and audioWorklet.addModule, each read
- *     through My PC ('usbfile' messages, answered by game-host.js) and handed to the page as blob: addresses; and a memory
- *     localStorage (the frame has no origin of its own: keep saves in MyPC.save).
+ *     through My PC ('usbfile' messages, answered by game-host.js) and handed to the page as blob: addresses; and a
+ *     localStorage kept by My PC (the frame has no origin of its own; build 213: opts.ls + 'ls' messages, js/core/app-ls.js).
  * The frame gets srcdoc with sandbox allow-scripts only (no origin: it can never reach My PC's storage).
  *
- * UsbPage.build(copy, cb(err, html))   copy = AppUsb.find(...) { dir, entry, ... }
+ * UsbPage.build(copy, cb(err, html), opts)   copy = AppUsb.find(...) { dir, entry, ... }; opts.ls = the app's saved localStorage
  * UsbPage.ROOT                         the made-up address the page's own files live under
  */
 var UsbPage = (function () {
@@ -45,24 +45,32 @@ var UsbPage = (function () {
         }
         return parts.join('/') || null;
     }
+    // JSON inside a <script>: no '</script>' or '<!--' can end it early
+    function safeJson(v) { return JSON.stringify(v).replace(/</g, '\\u003c').replace(/\u2028/g, '\\u2028').replace(/\u2029/g, '\\u2029'); }
     function attr(tag, name) {
         var m = new RegExp('\\s' + name + '\\s*=\\s*(?:"([^"]*)"|\'([^\']*)\'|([^\\s>]+))', 'i').exec(tag);
         return m ? (m[1] !== undefined ? m[1] : m[2] !== undefined ? m[2] : m[3]) : null;
     }
 
     /* the script that runs first in the page (turned into text with toString: ES5, nothing from outside) */
-    function PRELUDE(ROOT, BASE) {
+    function PRELUDE(ROOT, BASE, LS) {
         var W = window, reqs = {}, rid = 0, cache = {};
-        function memStorage() {
-            var d = {};
-            return { getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; }, setItem: function (k, v) { d[String(k)] = String(v); },
-                     removeItem: function (k) { delete d[String(k)]; }, clear: function () { d = {}; }, key: function (i) { return Object.keys(d)[i] || null; },
+        // localStorage = what My PC kept for this app and profile (LS); each change goes to My PC at once ('ls', js/core/app-ls.js),
+        // so a game's saves are still there after Quit (build 213). sessionStorage: memory only, like a browser tab
+        function memStorage(seed, keep) {
+            var d = {}, k0;
+            for (k0 in seed) if (Object.prototype.hasOwnProperty.call(seed, k0)) d[k0] = String(seed[k0]);
+            function tell(x) { if (keep) { try { W.parent.postMessage({ mypc: 1, type: 'ls', data: x }, '*'); } catch (e) {} } }
+            return { getItem: function (k) { k = String(k); return Object.prototype.hasOwnProperty.call(d, k) ? d[k] : null; },
+                     setItem: function (k, v) { k = String(k); v = String(v); if (d[k] === v) return; d[k] = v; tell({ k: k, v: v }); },
+                     removeItem: function (k) { k = String(k); if (!Object.prototype.hasOwnProperty.call(d, k)) return; delete d[k]; tell({ k: k, del: 1 }); },
+                     clear: function () { d = {}; tell({ clear: 1 }); }, key: function (i) { return Object.keys(d)[i] || null; },
                      get length() { return Object.keys(d).length; } };
         }
         ['localStorage', 'sessionStorage'].forEach(function (n) {
-            try { W[n].getItem('mypc'); } catch (e) { try { Object.defineProperty(W, n, { value: memStorage(), configurable: true }); } catch (x) {} }
+            try { W[n].getItem('mypc'); } catch (e) { try { Object.defineProperty(W, n, { value: memStorage(n === 'localStorage' ? LS || {} : {}, n === 'localStorage' && !!LS), configurable: true }); } catch (x) {} }
         });
-        W.MYPC_USB = { root: ROOT, base: BASE, shim: 1 };
+        W.MYPC_USB = { root: ROOT, base: BASE, shim: 1, ls: LS ? 1 : 0 };
         W.addEventListener('message', function (e) {
             var m = e.data, d = m && m.data;
             if (!m || m.mypc !== 1 || m.type !== 'usbfile' || !d || !reqs['p' + d.rid]) return;
@@ -160,7 +168,8 @@ var UsbPage = (function () {
         } catch (e) { end(''); }
     }
 
-    function build(copy, cb) {
+    function build(copy, cb, opts) {
+        opts = opts || {};
         var entry = String(copy.entry || 'index.html');
         AppUsb.readFile(copy, entry, function (e, buf) {
             if (e) return cb(err(e.code || 'missing', 'entry ' + entry + ': ' + (e.message || e.code)));
@@ -215,7 +224,7 @@ var UsbPage = (function () {
                     for (var i = out.length - 1; i >= 0; i--) html = html.slice(0, out[i].at) + out[i].s + html.slice(out[i].at + out[i].len);
                     // <base> on the made-up address + the prelude, before anything else of the page
                     var dir = entry.split('/').slice(0, -1).join('/'), base = ROOT + (dir ? dir.split('/').map(encodeURIComponent).join('/') + '/' : '');
-                    var head = '<base href="' + base + '"><script>(' + PRELUDE.toString() + ')(' + JSON.stringify(ROOT) + ',' + JSON.stringify(base) + ');\n//# sourceURL=mypc-usb-prelude.js\n</script>';
+                    var head = '<base href="' + base + '"><script>(' + PRELUDE.toString() + ')(' + JSON.stringify(ROOT) + ',' + JSON.stringify(base) + ',' + safeJson(opts.ls || null) + ');\n//# sourceURL=mypc-usb-prelude.js\n</script>';
                     html = html.replace(/<base\b[^>]*>/gi, '');
                     if (/<head\b[^>]*>/i.test(html)) html = html.replace(/<head\b[^>]*>/i, function (h) { return h + head; });
                     else if (/<html\b[^>]*>/i.test(html)) html = html.replace(/<html\b[^>]*>/i, function (h) { return h + '<head>' + head + '</head>'; });

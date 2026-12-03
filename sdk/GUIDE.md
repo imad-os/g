@@ -118,6 +118,7 @@ MyPC.init({
     onPause:   function () {},       // REQUIRED: stop the loop (cancelAnimationFrame), stop/mute sound
     onResume:  function () {},       // REQUIRED: restart the loop, sound back on
     onDestroy: function () {},       // REQUIRED: stop everything: loops, timers, AudioContext.close()
+    onSave:    function (why) {},    // games with progress (API 29): save NOW (MyPC.save / MyPC.files); may return a Promise. why = 'quit' | 'background'
     onInput:   function (action, pressed, repeat, dev) {},  // optional: one call per action change
     onMenu:    function (id) {},     // optional: one of your pause-menu items was chosen
     onVolume:  function (v) {},      // optional: v = { music: 0..1, sfx: 0..1 } changed in the Control Panel
@@ -127,8 +128,17 @@ MyPC.init({
 ```
 
 The lifecycle is always:
-`onInit` → (you call `ready()`) → `onStart` → (`onPause` ↔ `onResume`)* → `onDestroy`.
+`onInit` → (you call `ready()`) → `onStart` → (`onPause` ↔ `onResume`)* → `onSave('quit')` → `onDestroy`.
 After `onPause` the game **MUST NOT** move or make sound until `onResume`.
+
+**Quit saves first (API 29, My PC build 213).** When the player picks **Quit** in My PC's menu, My PC does not close your page at
+once: the SDK calls `onSave('quit')`, then fires your page's own `pagehide` and `beforeunload` listeners (games made for a browser
+that save there keep working), then `onDestroy`, then tells My PC it may close. Your `MyPC.save`, `localStorage` and `MyPC.files` writes made in
+there arrive before the page closes. `onSave` may return a Promise (for `MyPC.files` / `MyPC.drive` writes): My PC waits for it,
+**at most 3 seconds** in all, then closes anyway, so save what matters first. `onSave('background')` comes when My PC goes to the
+background (the TV switched to another app or source and may close My PC without asking): save there too; nothing closes then.
+A game with progress **MUST** save in `onSave` (or after every change): `onDestroy` comes after it, is only for freeing things,
+and gets no time to wait for anything. Before My PC build 213 Quit closed the page at once and neither ran.
 
 **While paused your app gets no input at all (API 15).** From `onPause` to `onResume` My PC's menu (or one of its screens:
 multiplayer, permission prompts, Google sign-in) is on top and owns every button. My PC sends no actions and no `MyPC.gamepad`
@@ -632,6 +642,7 @@ the World records.
 - [ ] Own files loaded with `fetch()` and relative paths, classic scripts (no `type="module"`), saves in `MyPC.save`: the USB copy works without internet (section 22)
 - [ ] `onPause` stops the loop and sound; `onResume` restarts them; `onDestroy` stops everything
       and closes the `AudioContext`
+- [ ] progress is saved in `onSave` (Quit in My PC's menu, My PC in the background: section 4) or after every change, never only in `onDestroy`
 - [ ] **game controller first**: every button, trigger and both sticks used through `MyPC.gamepad`, controls shown on screen, up to 4 pads by `dev`
 - [ ] input only through the SDK (`onInput` / `MyPC.isDown` / `MyPC.gamepad`), still playable with arrows + OK only
 - [ ] no `keydown` listeners of your own (Esc and the remote's Back reach you as `cancel`); `onInput` returns `false` for `cancel` on your first screen
@@ -1575,7 +1586,10 @@ Nothing to do for most apps; follow these rules so the copy works:
   (a missing file answers 404). `XMLHttpRequest` of your own files, `new Worker(url)`, ES modules (`<script type="module">`
   with imports) and service workers do not work there: bundle your code into classic scripts (esbuild `--format=iife`).
   The page has no origin of its own. Tangier TAXI works this way as it is.
-- **`localStorage` is kept in memory only** in the copy: keep saves in `MyPC.save` (they are the same online and offline).
+- **`localStorage` in the copy is kept by My PC** (build 213; before, it was memory only and every save there was lost at Quit):
+  the page starts with what was saved, each change is kept per profile (up to 64 KB with the profile's cloud backup, more on this
+  TV only). It is NOT the same `localStorage` as the online version of your app (that one belongs to your site): keep saves in
+  `MyPC.save` / `MyPC.files`, which are the same online and offline.
 - **`MyPC.offline`** is `true` in the copy: hide what needs the internet (online leaderboards, multiplayer rooms, AI) or say
   it needs the internet. `MyPC.net`, `MyPC.ai` and the others still answer with their usual "network" errors.
 

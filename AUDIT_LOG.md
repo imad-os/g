@@ -5,6 +5,53 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
+## Fix: progress lost on Quit (2026-12-03, build 213, SDK API 29)
+
+Reported by imad: "I played a game and it did not save when I clicked Quit in My PC's menu over the game".
+
+### What was wrong
+
+1. **Quit closed the page at once.** `GameHost.exit()` posted `destroy` to the app and removed its frame in the same
+   tick. `postMessage` is asynchronous, so the app's `onDestroy` never ran, and the message listener was removed with
+   it, so any `save` message still on its way was dropped too. Games that save in `onDestroy`, in `pagehide` /
+   `beforeunload` (games made for a browser) or right before closing lost that progress every time.
+2. **The USB copy had no real localStorage.** Installed apps open from their USB copy by default (build 194), as a
+   page with no origin of its own (srcdoc, sandbox `allow-scripts`; build 196). Its `localStorage` was a memory copy,
+   so everything a game kept there was gone at every Quit (or any page change). Only `MyPC.save` survived.
+   Built-in games were not affected (same page, `host.save` is synchronous).
+
+### What changed
+
+- **Quit saves first** (`quit()` in `js/launcher/game-host.js`, also used by remote shortcuts through `GameHost.exit`):
+  state `closing` (menu hidden, no key reaches anything), the app gets `quit`; the SDK (API 29) calls the new
+  `onSave('quit')` (it may return a Promise), then fires the page's own `pagehide` / `beforeunload` listeners, then
+  `onDestroy`, then answers `bye`. Saves, scores and localStorage changes made meanwhile arrive before `bye`.
+  Limits: 3 s for an API 29 app (`QUIT_MS`), 0.4 s for an older SDK copy that cannot answer (`QUIT_OLD_MS`).
+  Bridges (`MyPC.files`, `MyPC.drive`, `MyPC.net`...) still answer while closing.
+- **My PC going to the background** sends `flush`: the SDK calls `onSave('background')` (the TV may close My PC
+  without asking). Nothing closes.
+- **The USB copy's localStorage is kept** (`js/core/app-ls.js`, `AppLs`): the page is built with the saved values
+  (`UsbPage.build(copy, cb, { ls })`, JSON escaped for a `<script>`), each change is sent as an `ls` message and written
+  0.4 s later, on Quit and on `pagehide`. Per profile and app: up to 64 KB in the profile key `game_<id>_ls` (backed
+  up, synced with the player account), bigger on this TV only in IndexedDB `mypc-appls`, over 5 MB not kept (error
+  report). It is not the same storage as the online version's (that belongs to the app's site): `MyPC.save` /
+  `MyPC.files` are still what an app should use.
+- GUIDE.md section 4 (`onSave`, "Quit saves first", lifecycle), section 11 checklist, section 22 (localStorage in the
+  copy); "Saving..." in 4 languages (Voice Guide while closing).
+
+### Tests
+
+- `MYPC_ONLY=quitsave` (section 64): an `onSave` Promise is waited for; saving in `pagehide` and in `onDestroy` keeps the
+  progress; an `onSave` that never ends closes after the limit with what it saved; an API 28 app closes after the short
+  wait; the USB copy's localStorage goes through My PC (also over 64 KB, text that looks like HTML).
+- `MYPC_ONLY=appusb` (section 54): the real USB copy's localStorage survives a page change between two starts.
+- Two old checks pinned the SDK's API number (`=== 27` / `=== 28`); they now check `>=`.
+
+### Not done / ideas
+
+- Not proven on a real TV yet (a Quit with a game that saves in `onSave`, and the USB copy's localStorage).
+- The online and USB versions of an app still have separate `localStorage`; only `MyPC.save` is shared. Copying the
+  online one into the USB copy would need the app's own page to hand it over (a later SDK call, if wanted).
 ## Change log: Installed apps in Control Panel, 2026-12-03 (build 212)
 
 Requested by imad: an "Installed apps" section in Control Panel with, for each app, when it was installed, when it was

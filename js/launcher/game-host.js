@@ -232,6 +232,7 @@ var GameHost = (function () {
     /* ---------- installed apps (My PC SDK, sandboxed iframe on their own origin) ---------- */
 
     var SAVE_QUOTA = 64 * 1024;     // saved data per installed app
+    var QUIT_MS = 3000, QUIT_OLD_MS = 400;     // Quit: how long an app may take to save (it answers 'bye'); an app that cannot answer
 
     function originOf(u) { var a = document.createElement('a'); a.href = u; return a.protocol + '//' + a.host; }
 
@@ -239,7 +240,7 @@ var GameHost = (function () {
     function remoteApi() {
         // the copy saved on a USB drive (js/core/app-usb.js) is a file:// page with no origin of its own: '*' and 'null' / 'file://'
         var usb = game.remote.usb || null, origin = originOf(usb ? usb.uri : game.remote.entry), to = usb ? '*' : origin;
-        var id = game.id, items = [], win = null, mp = null;
+        var id = game.id, items = [], win = null, mp = null, byeCb = null;
         function send(type, d, transfer) {
             if (!win) return;
             try { win.postMessage({ mypc: 1, type: type, data: d === undefined ? null : d }, to, transfer && transfer.length ? transfer : undefined); }
@@ -297,6 +298,10 @@ var GameHost = (function () {
             d = m.data || {};
             if (!said.any) said.any = Date.now();                           // the page runs (the USB copy check below)
             // the USB copy's own files for its fetch() (the SDK asks, API 23); the answer goes straight back to that frame
+            // the USB copy's localStorage: each change kept by My PC (js/core/app-ls.js, build 213), also while it closes
+            if (m.type === 'ls') { if (usb && mine(e) && typeof AppLs !== 'undefined') AppLs.change(id, d); return; }
+            // the app saved what it had to after 'quit' (MyPC.init({ onSave }), API 29): it can close now
+            if (m.type === 'bye') { if (mine(e) && byeCb) byeCb(); return; }
             if (m.type === 'usbfile') {
                 if (usb && typeof d.rid === 'number' && typeof AppUsb !== 'undefined') {
                     var src = e.source, rid = d.rid;
@@ -412,7 +417,7 @@ var GameHost = (function () {
                     }
                     break;
                 }
-                case 'score': if (mine(e) && (state === 'running' || state === 'paused')) submitScore(id, d.score, { player: d.player, players: d.players }); break;
+                case 'score': if (mine(e) && (state === 'running' || state === 'paused' || state === 'closing')) submitScore(id, d.score, { player: d.player, players: d.players }); break;
                 case 'announce': A11y.announce(String(d.text || '').slice(0, 200)); break;
                 case 'pause': if (state === 'running') openPause(); break;
                 case 'exit': setTimeout(exit, 0); break;
@@ -438,6 +443,19 @@ var GameHost = (function () {
             resume: function () { send('resume'); vid.resume(); },
             // a push notification's deep link for this app while it runs (MyPC.init({ onLaunch }))
             launch: function (d) { send('launch', d); },
+            // Quit (build 213, imad: "the game did not save when I pressed Quit in My PC's menu"): the app first gets 'quit' (the SDK
+            // calls onSave and the page's own pagehide / beforeunload listeners) and answers 'bye' once saved; its saves and
+            // localStorage changes arrive before that answer. An app that does not answer (an SDK copy older than API 29, or a
+            // page with no SDK at all) gets QUIT_OLD_MS for the messages already on their way.
+            quit: function (cb) {
+                var t = 0, done = false;
+                function end() { if (done) return; done = true; clearTimeout(t); byeCb = null; cb(); }
+                if (!win) return end();
+                byeCb = end;
+                send('quit', { wait: QUIT_MS - 300 });
+                t = setTimeout(end, said.sdk >= 29 ? QUIT_MS : QUIT_OLD_MS);
+            },
+            flush: function () { send('flush'); },
             destroy: function () { pushCtx.dead = true; br.destroy(); vid.destroy(); if (kbRid) { kbRid = 0; if (Keyboard.isOpen()) Keyboard.close(); } if (typeof TextIn !== 'undefined') TextIn.app(null, textSend); Input.onPadRaw(null); Input.offDevices(padsChanged); ble.destroy(); if (mp) { mp.destroy(); mp = null; } send('destroy'); window.removeEventListener('message', onMsg); AudioPrefs.offChange(volume); win = null; },
             menuItems: function () { return items; },
             onMenu: function (mid) { send('menu', { id: String(mid).slice(4) }); },
@@ -482,12 +500,17 @@ var GameHost = (function () {
         if (usb) {
             // the TV runs no file:// page in a frame (imad's TV, build 194 / 195): My PC reads the copy's files and builds its page (srcdoc)
             var tb = loadSeq, gb = game, fr = iframe;
-            if (typeof UsbPage !== 'undefined') UsbPage.build(usb, function (e, html, st) {
+            // its localStorage = what My PC kept for it (js/core/app-ls.js); before build 213 a memory copy, gone at Quit
+            var lsLoad = typeof AppLs !== 'undefined' ? AppLs.load : function (i, f) { f(null); };
+            if (typeof UsbPage !== 'undefined') lsLoad(game.id, function (ls) {
                 if (tb !== loadSeq || game !== gb || iframe !== fr || state !== 'loading') return;
-                if (e) return fail('usb: ' + (e.message || e.code));
-                usb.page = st;
-                fr.srcdoc = html;
-                if (usb.chosen) armSilent();
+                UsbPage.build(usb, function (e, html, st) {
+                    if (tb !== loadSeq || game !== gb || iframe !== fr || state !== 'loading') return;
+                    if (e) return fail('usb: ' + (e.message || e.code));
+                    usb.page = st;
+                    fr.srcdoc = html;
+                    if (usb.chosen) armSilent();
+                }, { ls: ls });
             });
             else iframe.src = usb.uri + '?mypc_usb=' + (usb.depth + 1);
             if (typeof Notify !== 'undefined' && !usb.chosen) Notify.show({ id: 'appusb', kind: 'warn', text: I18n.t('auOpened').replace('%s', title()).replace('%d', usb.drive).replace('%v', usb.v) });
@@ -784,6 +807,9 @@ var GameHost = (function () {
     // the game pauses and My PC's menu shows to resume it; an app allowed to run in the background is left alone
     function background() {
         if (state === 'running' && !runsInBackground()) openPause();
+        // the TV may close My PC while it is in the background: the app saves now (onSave('background'), API 29), and so does My PC
+        if ((state === 'running' || state === 'paused') && api && api.flush) { try { api.flush(); } catch (e) {} }
+        if (typeof AppLs !== 'undefined') AppLs.flush();
     }
 
     // While My PC's menu (or any of its screens) is over the app, the app's frame gets no input at all: inert takes it out of
@@ -887,7 +913,7 @@ var GameHost = (function () {
             else if (id === '_s_reset') { var all = prefs(); delete all[gid]; Store.set('app_prefs', all); if (api && api.prefs) api.prefs(); return pauseRedraw('_s_bg'); }
             return pauseRedraw(id);
         }
-        if (id === '_quit') return exit();
+        if (id === '_quit') return quit();
         if (id === '_touchpad') return TouchPad.settings();           // the pause menu stays; the pad's own panel opens over it
         var r;
         if (id === '_padshow') { TouchPad.setHidden(!TouchPad.hidden()); r = 'stay'; }
@@ -928,6 +954,21 @@ var GameHost = (function () {
         Input.setExternalPoll(false);
         Input.releaseAll();
         screenSaver(true);
+    }
+
+    // Quit in My PC's menu (and a shortcut that opens something else): the app saves first, then closes (build 213).
+    // Built-in games save at once (same page: host.save), so only installed apps wait. Nothing answers keys meanwhile.
+    function quit() {
+        if (state !== 'running' && state !== 'paused') return exit();
+        if (!game || !game.remote || !api || !api.quit) return exit();
+        var g = game;
+        if (!$('pause').hidden) { $('pause').hidden = true; Focus.pop(); }
+        setState('closing');
+        A11y.announce(I18n.t('saving'));
+        api.quit(function () {
+            if (game !== g || state !== 'closing') return;
+            if (typeof AppLs !== 'undefined') AppLs.close(g.id, exit); else exit();
+        });
     }
 
     function exit() {
@@ -1064,7 +1105,7 @@ var GameHost = (function () {
         appPrefs: function (id) { var o = prefs()[id]; return o ? JSON.parse(JSON.stringify(o)) : {}; },
         setAppPref: setPref,             // (app id, 'bg' | 'direct' | 'keys' | 'quiet' | 'run' ('usb' | 'online'), value | null)
         resetAppPrefs: function (id) { var all = prefs(); delete all[id]; Store.set('app_prefs', all); },
-        init: init, launch: launch, exit: exit, onAction: onAction, ownsKeys: function () { return state === 'running' && ownsKeys(); }, openPause: openPause, background: background, hold: hold, release: release,
+        init: init, launch: launch, exit: quit, onAction: onAction, ownsKeys: function () { return state === 'running' && ownsKeys(); }, openPause: openPause, background: background, hold: hold, release: release,
         active: function () { return state !== 'idle'; },
         // a notification for the app that is open: its deep link goes to it (MyPC.launch + onLaunch); true when delivered
         // the running app asked for the remote's media keys (MyPC.init({ keys: ['media'] })): shortcuts leave them to it

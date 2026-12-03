@@ -605,6 +605,12 @@
   them again in the Firebase console. Tests use an in-memory Firestore (`fakeFirestore` in
   `tests/run-tests.mjs`); never let tests or scripts reach the real database.
 
+- **Quit saves first (owner report 2026-12-03, build 213, SDK API 29: "the game did not save when I pressed Quit")**: Quit in My PC's
+  menu = `quit()` in game-host.js (state `closing`): message `quit` -> SDK `onSave('quit')` (Promise waited), the page's own `pagehide` /
+  `beforeunload`, `onDestroy`, then `bye`; 3 s max (`QUIT_MS`), 0.4 s for an SDK older than 29. Never remove an app's frame in the same
+  tick as a message it must act on. Background = `flush` -> `onSave('background')`. The USB copy's localStorage (no origin) is kept by
+  `js/core/app-ls.js` (`AppLs`, `game_<id>_ls` up to 64 KB, else IndexedDB `mypc-appls`), seeded through `UsbPage.build(..., { ls })`,
+  changes as `ls` messages. GUIDE.md section 4. Tests: `MYPC_ONLY=quitsave` (section 64), `appusb`.
 - **Control Panel > Installed apps (owner request 2026-12-03, build 212)**: page `apps` lists store apps; sub `app` = details (dates from
   `Cloud.installedAt` + `AppUsb.details` / `find`, size, files, method, saves), sub `saves` = Save history (`SaveLog`, js/core/save-log.js,
   profile key `save_log`, 10 per app, written by game-host `save` and bridges `files` write). Remove downloaded files = `AppUsb.remove` (admin,

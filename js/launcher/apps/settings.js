@@ -718,9 +718,10 @@
                 });
             }, { yes: t('iaRemoveYes'), no: t('cancel') });
         } });
-        if (sd || log.length) out.push({ kind: 'action', danger: true, label: t('iaDeleteSaves'), desc: t('iaDeleteSavesDesc'), run: function () {
+        if (sd || log.length || Store.get('game_' + g.id + '_ls', null)) out.push({ kind: 'action', danger: true, label: t('iaDeleteSaves'), desc: t('iaDeleteSavesDesc'), run: function () {
             App.confirm(t('iaDeleteSavesQ').replace('%s', name), t('iaDeleteSavesText'), function () {
                 Store.remove('game_' + g.id + '_data');
+                if (typeof AppLs !== 'undefined') AppLs.forget(g.id);      // the USB copy's localStorage too (build 213)
                 if (typeof SaveLog !== 'undefined') SaveLog.clear(g.id);
                 App.toast(t('iaSavesDeleted').replace('%s', name), { kind: 'ok' });
                 infoAgain(1);

@@ -1,5 +1,5 @@
 {
-  "build": 212,
+  "build": 213,
   "version": "3.0.0",
   "shell": 1,
   "css": [
@@ -49,6 +49,7 @@
     "js/core/app-data.js",
     "js/core/save-log.js",
     "js/core/usb-page.js",
+    "js/core/app-ls.js",
     "js/core/app-live.js",
     "js/core/music.js",
     "js/core/radio.js",
