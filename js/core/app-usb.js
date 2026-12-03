@@ -434,7 +434,7 @@ var AppUsb = (function () {
             }
             kick(1000);
         }
-        set(id, { state: 'saving', err: '', done: 0, total: 0, plan: null, step: '', sp: 0, sx: null });
+        set(id, { state: 'saving', err: '', done: 0, total: 0, plan: null, step: '', sp: 0, sx: null, tm: null });
         UsbFs.drives(function (e0, ds) {
             if (job.stop) return end(err('stopped'));
             if (!ds || !ds.length) return end(err('nousb'));
@@ -464,12 +464,15 @@ var AppUsb = (function () {
                             if (fl.zip) s.zip = fl.zip.url;
                             if (fl.how) s.how = fl.how;
                             if (fl.tree) s.tree = fl.tree;
-                            if (old && old.key !== fl.key && !legacy) { s.prev = old.key; s.pv = old.v || ''; }
+                            if (old && old.key !== fl.key && !legacy) { s.pv = old.v || ''; if (!fl.inPlace) s.prev = old.key; }
                             fl.files.forEach(function (f) { if (f.sha) s.sha[f.p] = f.sha; });
                             // switched to the new copy only now, when every file of it is on the drive
                             writeAll(appDir + '/' + SAVED, enc(JSON.stringify(s)), function (e4) {
                                 if (e4) return end(e4);
                                 delete found[id];
+                                // the "update under way" mark goes before the copy is called saved
+                                if (fl.mark) UsbFs.remove(fl.mark, function () { fin(); }); else fin();
+                                function fin() {
                                 // the version before stays as the way back (rollback); the one before that goes
                                 if (legacy) UsbFs.removeAny(oldDir, function () {});
                                 else if (old && old.prev && old.prev !== fl.key && old.prev !== old.key) rmdir(appDir + '/' + old.prev);
@@ -478,6 +481,7 @@ var AppUsb = (function () {
                                 set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: s.bytes, total: s.bytes, err: '', pv: s.pv || '', how: fl.how || '', n: s.n, ins: +was.ins || s.at, upd: upd, zip: !!s.zip });
                                 if (typeof Notify !== 'undefined' && !job.fast) Notify.show({ id: 'appusb', kind: 'ok', silent: gamePage, text: t('auDone').replace('%s', r.name || id).replace('%d', drive.name) });
                                 end(null);
+                                }
                             });
                         });
                     });
@@ -490,20 +494,29 @@ var AppUsb = (function () {
     function saveCopy(job, id, drive, appDir, fl, old, cb) {
         var dir = appDir + '/' + fl.key, files = fl.files, html = [], i = 0, done = 0, sd = 0, stot = 1;
         // overall bytes (Control Panel) and the running step's own share (the start screen's steps)
+        // written to the drive's record at most every 250 ms (owner 2026-12-03: "a 1 MB patch still takes long": one localStorage
+        // write + one start screen update per file was part of it)
+        var lastSet = 0;
         function progress(n, stepOnly) {
             if (!stepOnly) done += n;
             sd += n;
+            var now = Date.now();
+            if (now - lastSet < 250 && sd < stot) return;
+            lastSet = now;
             set(id, { done: Math.min(done, fl.bytes), total: fl.bytes, sp: Math.min(1, sd / stot) });
         }
+        // how long each step took (ms), shown next to the ticked steps so a slow one can be told
+        var tm = {}, stepName = '', stepAt = 0;
+        function stopClock() { if (stepName) { tm[stepName] = (tm[stepName] || 0) + Date.now() - stepAt; stepName = ''; } }
         var meter = {
             plan: function (list, x) { var o = { plan: list.slice() }; if (x) o.sx = x; set(id, o); },
             x: function (o) { var r0 = rec(id), sx = (r0 && r0.sx) || {}; for (var k in o) sx[k] = o[k]; set(id, { sx: sx }); },
-            begin: function (name, total) { sd = 0; stot = total > 0 ? total : 1; set(id, { step: name, sp: 0 }); },
+            begin: function (name, total) { stopClock(); stepName = name; stepAt = Date.now(); sd = 0; stot = total > 0 ? total : 1; lastSet = 0; set(id, { step: name, sp: 0, tm: tm }); },
             add: progress
         };
         // bytes of the piece on its way: the bar moves (and the start screen's no-progress limit starts again) while they come
         var lastTick = 0, cb0 = cb;
-        cb = function (e) { onBytes = null; cb0(e); };
+        cb = function (e) { onBytes = null; stopClock(); set(id, { tm: tm }); cb0(e); };
         onBytes = function (loaded) { var now = Date.now(); if (now - lastTick < 500) return; lastTick = now; set(id, { done: Math.min(fl.bytes, done + loaded), total: fl.bytes, sp: Math.min(1, (sd + loaded) / stot) }); };
         mkdirs(dir + '/' + SDK_DIR, function (e0) {
             if (e0) return cb(e0);
@@ -538,10 +551,14 @@ var AppUsb = (function () {
             // the zip: downloaded next to the copy (<id>/<key>.zip, Range pieces, goes on after a stop), unpacked into it, removed;
             // then the pages are read back from the drive and get the same changes as below
             function wholeZip(tried) {
-                var zp = appDir + '/' + fl.key + '.zip';
                 meter.x({ zs: fl.zip.size });
                 meter.plan((tried ? ['check'] : []).concat(['zip', 'unpack', 'ready']));
                 meter.begin('zip', fl.zip.size);
+                if (tried) return mkdirs(dir + '/' + SDK_DIR, function (e0) { if (e0) return cb(e0); zipGo(); });
+                zipGo();
+            }
+            function zipGo() {
+                var zp = appDir + '/' + fl.key + '.zip';
                 saveFile(job, '', appDir, { p: fl.key + '.zip', size: fl.zip.size, sha: '', url: fl.zip.url }, null, progress, function (e1) {
                     if (e1) return cb(e1);
                     if (job.stop) return cb(err('stopped'));
@@ -648,125 +665,148 @@ var AppUsb = (function () {
     }
     // the new copy <dir> from the installed one: check -> copy the unchanged files on the drive -> the patch (download + unpack)
     // or the changed files one by one -> check every file -> its file list saved. cb(err) = the whole zip instead (or later, SOFT)
+    // the new copy <dir> made IN PLACE from the installed one (owner 2026-12-03: "even a 1 MB patch takes long; the 2nd and 3rd
+    // steps are the slowest": copying ~2000 unchanged files on the drive, one by one, was most of it). Now: check -> the installed
+    // copy's folder is renamed to the new version (one call, nothing copied) -> the patch unpacked over it (or the changed files one
+    // by one) -> the files no longer in the app removed -> the changed files checked -> its file list saved. updating.json (next to
+    // saved.json) notes the rename until saved.json switches, so a stopped update goes on in the same folder. The version before is
+    // not kept for a rollback any more (its files ARE the new copy). cb(err) = the whole zip instead (or later, SOFT)
+    var UPD = 'updating.json';
     function delta(job, dir, appDir, fl, old, meter, cb) {
-        var oldDir = old.dir + '/' + old.key, made = {};
+        var oldDir = old.dir + '/' + old.key, made = {}, mark = appDir + '/' + UPD;
         meter.plan(['check'], { o: old.v || '' });
         meter.begin('check', 1);
-        getList(fl.zip.assets[FILES_NAME].url, function (e, nw) {
-            if (e) return cb(e);
-            installedList(fl, old, function (inst) {
-                if (job.stop) return cb(err('stopped'));
-                if (!inst) return cb(err('missing', 'No file list of the installed version'));
-                var keep = [], change = [], keepB = 0, changeB = 0, gone = 0, p;
-                for (p in nw.files) {
-                    var f = nw.files[p], o = inst.files[p];
-                    if (!Array.isArray(f) || !p || p.length > 400 || /(^|\/)\.\.?(\/|$)/.test(p)) return cb(err('bad', 'Bad name in the file list: ' + p));
-                    if (o && o[0] === f[0]) { keep.push(p); keepB += +f[1] || 0; } else { change.push(p); changeB += +f[1] || 0; }
-                }
-                for (p in inst.files) if (!nw.files[p]) gone++;
-                var pt = inst.tree !== nw.tree && nw.patches && nw.patches[inst.tree], pa = pt && pt.name && fl.zip.assets[pt.name];
-                var how = !change.length ? 'copy' : pa ? 'patch'
-                        : change.length <= FAST_FILES && changeB <= (keepB + changeB) / 2 && fl.zip.repo && /^[0-9a-f]{40}$/.test(nw.commit || '') ? 'files' : '';
-                meter.x({ c: change.length, d: gone, k: keep.length, ps: pa ? pa.size : 0, n: change.length, cs: changeB });
-                meter.add(1, true);
-                if (!how) return cb(err('missing', change.length + ' files changed (' + changeB + ' bytes) and no patch from ' + inst.tree.slice(0, 7)));
-                meter.plan(['check', 'copy'].concat(how === 'patch' ? ['patch', 'unzip'] : how === 'files' ? ['files'] : [], ['verify', 'ready']));
-                fl.bytes = keepB + (pa ? pa.size * 2 : changeB) + 1;
-                function dirOf(q, fn) {
-                    var d = UsbFs.parent(dir + '/' + safePath(q));
-                    if (made[d]) return fn(null);
-                    mkdirs(d, function (e1) { if (!e1) made[d] = 1; fn(e1); });
-                }
-                // 1. the unchanged files, copied on the drive from the installed version (files no longer in the app are left out)
-                meter.begin('copy', keepB);
-                var i = 0;
-                (function nx() {
+        if (old.dir !== appDir) return later(function () { cb(err('missing', 'The installed copy is in an older folder')); });
+        readAll(mark, function (e0, mu8) {
+            var m = null;
+            if (!e0) { try { m = JSON.parse(dec(mu8)); } catch (x) {} }
+            // a stopped update of this same version: its folder already carries the new name
+            var resumed = !!(m && m.from === old.key && m.to === fl.key);
+            getList(fl.zip.assets[FILES_NAME].url, function (e, nw) {
+                if (e) return cb(e);
+                installedList(fl, { dir: old.dir, key: resumed ? fl.key : old.key, v: old.v }, function (inst) {
                     if (job.stop) return cb(err('stopped'));
-                    if (i >= keep.length) return apply();
-                    var q = keep[i++];
-                    dirOf(q, function (e1) {
-                        if (e1) return cb(e1);
-                        copyOnDrive(oldDir + '/' + safePath(q), dir + '/' + safePath(q), function (e2) {
-                            if (e2) return cb(err('missing', 'Not copied from the installed version: ' + q + ' (' + (e2.message || e2.code) + ')'));
-                            meter.add(+nw.files[q][1] || 0);
-                            if (i % 25) later(nx); else gap(nx);
-                        });
-                    });
-                })();
-                // 2. what changed
-                function apply() {
-                    if (how === 'copy') return verify();
-                    if (how === 'files') {
-                        var base = 'https://raw.githubusercontent.com/' + fl.zip.repo + '/' + nw.commit + '/' + (nw.dir ? String(nw.dir).split('/').filter(Boolean).map(encodeURIComponent).join('/') + '/' : ''), k = 0;
-                        meter.begin('files', changeB);
-                        return (function nf() {
-                            if (job.stop) return cb(err('stopped'));
-                            if (k >= change.length) return verify();
-                            var q = change[k++];
-                            dirOf(q, function (e1) {
-                                if (e1) return cb(e1);
-                                saveFile(job, base, dir, { p: q, size: +nw.files[q][1] || 0, sha: '' }, null, meter.add, function (e3) { if (e3) return cb(e3); gap(nf); });
-                            });
-                        })();
-                    }
-                    var zp = appDir + '/' + fl.key + '.patch.zip';
-                    meter.begin('patch', pa.size);
-                    saveFile(job, '', appDir, { p: fl.key + '.patch.zip', size: pa.size, sha: '', url: pa.url }, null, meter.add, function (e4) {
-                        if (e4) return cb(e4);
-                        if (job.stop) return cb(err('stopped'));
-                        meter.begin('unzip', pa.size);
-                        AppZip.extract(zp, dir, { keepPrefix: true, stop: function () { return job.stop; }, gap: gap, progress: meter.add }, function (e5) {
-                            if (e5 && e5.code === 'stopped') return cb(e5);
-                            UsbFs.remove(zp, function () {});
-                            if (e5) return cb(e5.code === 'bad' || e5.code === 'too-big' ? err('bad', 'Patch: ' + (e5.message || e5.code)) : e5);
-                            readAll(dir + '/mypc-patch.json', function (e6, u8) {
-                                var pj = null;
-                                if (!e6) { try { pj = JSON.parse(dec(u8)); } catch (x) {} }
-                                UsbFs.remove(dir + '/mypc-patch.json', function () {
-                                    if (!pj || pj.from !== inst.tree || pj.to !== nw.tree) return cb(err('bad', 'The patch is not the one for this version'));
-                                    verify();
-                                });
-                            });
-                        });
-                    });
-                }
-                // 3. every file of the new version there, with its size (pages excepted: My PC changes them in the copy)
-                function verify() {
-                    var sizes = {}, dirs = [''], any = false, isDir = {};
-                    // the folders of the new version (a folder with a dot in its name is listed as a file by UsbFs.list)
-                    for (var q0 in nw.files) { var parts = safePath(q0).split('/'); for (var j = 1; j < parts.length; j++) isDir[parts.slice(0, j).join('/')] = 1; }
-                    meter.begin('verify', keep.length + change.length);
-                    (function walk() {
-                        if (job.stop) return cb(err('stopped'));
-                        if (!dirs.length) return check();
-                        var rel = dirs.shift();
-                        UsbFs.list(dir + (rel ? '/' + rel : ''), function (e7, items) {
-                            if (e7) return cb(e7);
-                            var n = 0;
-                            (items || []).forEach(function (x) { var r2 = (rel ? rel + '/' : '') + x.name; if (x.dir || isDir[r2]) dirs.push(r2); else { sizes[r2] = +x.size || 0; if (x.size) any = true; n++; } });
-                            meter.add(n, true);
-                            later(walk);
-                        });
-                    })();
-                    function check() {
-                        var all = 0;
-                        for (var q in nw.files) {
-                            var sz = sizes[safePath(q)], want = +nw.files[q][1] || 0;
-                            all += want;
-                            if (sz === undefined) return cb(err('bad', 'Missing after the update: ' + q));
-                            // a drive that does not tell sizes in its folder list: only "there" is checked
-                            if (any && !/\.html?$/i.test(q) && sz !== want) return cb(err('bad', 'Wrong size after the update: ' + q + ' (' + sz + ', not ' + want + ')'));
-                        }
-                        writeAll(dir + '/' + SDK_DIR + '/' + FILES, enc(JSON.stringify(nw)), function (e8) {
-                            if (e8) return cb(e8);
-                            fl.how = how; fl.tree = nw.tree; fl.unpacked = all;
-                            fl.files = Object.keys(nw.files).map(function (q) { return { p: q, size: +nw.files[q][1] || 0, sha: '' }; });
-                            cb(null, { html: fl.files.filter(function (f) { return /\.html?$/i.test(f.p); }).map(function (f) { return { p: f.p, size: 0, local: true }; }) });
-                        });
-                    }
-                }
+                    if (!inst) return cb(err('missing', 'No file list of the installed version'));
+                    plan(nw, inst, resumed);
+                });
             });
         });
+        function plan(nw, inst, resumed) {
+            var keep = 0, change = [], keepB = 0, changeB = 0, gone = [], p;
+            for (p in nw.files) {
+                var f = nw.files[p], o = inst.files[p];
+                if (!Array.isArray(f) || !p || p.length > 400 || /(^|\/)\.\.?(\/|$)/.test(p)) return cb(err('bad', 'Bad name in the file list: ' + p));
+                if (o && o[0] === f[0]) { keep++; keepB += +f[1] || 0; } else { change.push(p); changeB += +f[1] || 0; }
+            }
+            for (p in inst.files) if (!nw.files[p] && !/(^|\/)\.\.?(\/|$)/.test(p)) gone.push(p);
+            var pt = inst.tree !== nw.tree && nw.patches && nw.patches[inst.tree], pa = pt && pt.name && fl.zip.assets[pt.name];
+            var how = !change.length ? 'copy' : pa ? 'patch'
+                    : change.length <= FAST_FILES && changeB <= (keepB + changeB) / 2 && fl.zip.repo && /^[0-9a-f]{40}$/.test(nw.commit || '') ? 'files' : '';
+            meter.x({ c: change.length, d: gone.length, k: keep, ps: pa ? pa.size : 0, n: change.length, cs: changeB });
+            meter.add(1, true);
+            if (!how) return cb(err('missing', change.length + ' files changed (' + changeB + ' bytes) and no patch from ' + inst.tree.slice(0, 7)));
+            meter.plan(['check', 'copy'].concat(how === 'patch' ? ['patch', 'unzip'] : how === 'files' ? ['files'] : [], ['verify', 'ready']));
+            fl.bytes = (pa ? pa.size * 2 : changeB) + 1;
+            function dirOf(q, fn) {
+                var d = UsbFs.parent(dir + '/' + safePath(q));
+                if (made[d]) return fn(null);
+                mkdirs(d, function (e1) { if (!e1) made[d] = 1; fn(e1); });
+            }
+            // 1. the unchanged files stay where they are: the installed copy's folder takes the new version's name
+            meter.begin('copy', 1);
+            if (resumed) return took();
+            // the new version's folder made earlier holds only an empty __mypc: it goes, so the installed one can take its name
+            rmdir(dir, function () {
+                writeAll(mark, enc(JSON.stringify({ from: old.key, to: fl.key, at: Date.now() })), function (e1) {
+                    if (e1) return cb(e1);
+                    UsbFs.rename(oldDir, fl.key, function (e2) {
+                        if (e2) { UsbFs.remove(mark, function () {}); return cb(SOFT[e2.code] ? e2 : err('missing', 'The installed copy could not take the new name (' + (e2.message || e2.code) + ')')); }
+                        took();
+                    });
+                });
+            });
+            function took() {
+                fl.inPlace = true; fl.mark = mark;
+                meter.add(1, true);
+                apply();
+            }
+            // 2. what changed
+            function apply() {
+                if (how === 'copy') return removeGone();
+                if (how === 'files') {
+                    var base = 'https://raw.githubusercontent.com/' + fl.zip.repo + '/' + nw.commit + '/' + (nw.dir ? String(nw.dir).split('/').filter(Boolean).map(encodeURIComponent).join('/') + '/' : ''), k = 0;
+                    meter.begin('files', changeB);
+                    return (function nf() {
+                        if (job.stop) return cb(err('stopped'));
+                        if (k >= change.length) return removeGone();
+                        var q = change[k++];
+                        dirOf(q, function (e1) {
+                            if (e1) return cb(e1);
+                            // the folder holds the OLD file under that name (same size possible: "1.1.0" -> "1.2.0"), so it goes first
+                            UsbFs.remove(dir + '/' + safePath(q), function () {
+                                saveFile(job, base, dir, { p: q, size: +nw.files[q][1] || 0, sha: '' }, null, meter.add, function (e3) { if (e3) return cb(e3); gap(nf); });
+                            });
+                        });
+                    })();
+                }
+                var zp = appDir + '/' + fl.key + '.patch.zip';
+                meter.begin('patch', pa.size);
+                saveFile(job, '', appDir, { p: fl.key + '.patch.zip', size: pa.size, sha: '', url: pa.url }, null, meter.add, function (e4) {
+                    if (e4) return cb(e4);
+                    if (job.stop) return cb(err('stopped'));
+                    meter.begin('unzip', pa.size);
+                    AppZip.extract(zp, dir, { keepPrefix: true, stop: function () { return job.stop; }, gap: gap, progress: meter.add }, function (e5) {
+                        if (e5 && e5.code === 'stopped') return cb(e5);
+                        UsbFs.remove(zp, function () {});
+                        if (e5) return cb(e5.code === 'bad' || e5.code === 'too-big' ? err('bad', 'Patch: ' + (e5.message || e5.code)) : e5);
+                        readAll(dir + '/mypc-patch.json', function (e6, u8) {
+                            var pj = null;
+                            if (!e6) { try { pj = JSON.parse(dec(u8)); } catch (x) {} }
+                            UsbFs.remove(dir + '/mypc-patch.json', function () {
+                                if (!pj || pj.from !== inst.tree || pj.to !== nw.tree) return cb(err('bad', 'The patch is not the one for this version'));
+                                removeGone();
+                            });
+                        });
+                    });
+                });
+            }
+            // 3. the files the new version no longer has go (a file already gone is fine)
+            function removeGone() {
+                var k = 0;
+                (function nr() {
+                    if (job.stop) return cb(err('stopped'));
+                    if (k >= gone.length) return verify();
+                    UsbFs.remove(dir + '/' + safePath(gone[k++]), function () { if (k % 25) later(nr); else gap(nr); });
+                })();
+            }
+            // 4. the changed files there with their size (pages excepted: My PC changes them in the copy); the others were not touched
+            function verify() {
+                var k = 0;
+                meter.begin('verify', change.length || 1);
+                (function nv() {
+                    if (job.stop) return cb(err('stopped'));
+                    if (k >= change.length) return finish();
+                    var q = change[k++], want = +nw.files[q][1] || 0;
+                    UsbFs.stat(dir + '/' + safePath(q), function (e7, st) {
+                        if (e7) return cb(e7);
+                        if (!st.exists || st.dir) return cb(err('bad', 'Missing after the update: ' + q));
+                        if (!/\.html?$/i.test(q) && st.size !== want) return cb(err('bad', 'Wrong size after the update: ' + q + ' (' + st.size + ', not ' + want + ')'));
+                        meter.add(1, true);
+                        later(nv);
+                    });
+                })();
+            }
+            function finish() {
+                var all = 0;
+                for (var q in nw.files) all += +nw.files[q][1] || 0;
+                writeAll(dir + '/' + SDK_DIR + '/' + FILES, enc(JSON.stringify(nw)), function (e8) {
+                    if (e8) return cb(e8);
+                    fl.how = how; fl.tree = nw.tree; fl.unpacked = all;
+                    fl.files = Object.keys(nw.files).map(function (q) { return { p: q, size: +nw.files[q][1] || 0, sha: '' }; });
+                    cb(null, { html: fl.files.filter(function (f) { return /\.html?$/i.test(f.p); }).map(function (f) { return { p: f.p, size: 0, local: true }; }) });
+                });
+            }
+        }
     }
     function sdkUrl() {
         var b = typeof AppBoot !== 'undefined' && AppBoot.base ? AppBoot.base() : '';
@@ -848,7 +888,7 @@ var AppUsb = (function () {
             function watch() {
                 var r = rec(a.id);
                 if (finished || !r) return;
-                if (r.plan && r.plan.length && r.step) prog(Math.min(0.99, r.sp || 0), { plan: r.plan, step: r.step, sx: r.sx || {} });
+                if (r.plan && r.plan.length && r.step) prog(Math.min(0.99, r.sp || 0), { plan: r.plan, step: r.step, sx: r.sx || {}, tm: r.tm || {} });
                 else if (r.total) prog(Math.min(0.99, r.done / r.total));
                 if (r.state === 'saved' && r.sv === (a.version || '')) { finished = true; fastId = null; fns = fns.filter(function (f) { return f !== watch; }); prog(1); cb(null); }
                 else if (r.state === 'error' || r.state === 'wait') { finished = true; fastId = null; fns = fns.filter(function (f) { return f !== watch; }); cb(err(r.err || 'error')); }
@@ -866,11 +906,13 @@ var AppUsb = (function () {
         return t(k).replace('%o', x.o || '?').replace('%c', x.c || 0).replace('%d', x.d || 0).replace('%k', x.k || 0).replace('%n', x.n || 0)
             .replace('%s', size1(name === 'patch' ? x.ps : name === 'zip' ? x.zs : x.cs));
     }
+    function secs(ms) { return ms < 10000 ? (ms / 1000).toFixed(1) + ' s' : ms < 120000 ? Math.round(ms / 1000) + ' s' : Math.floor(ms / 60000) + ' min ' + Math.round(ms % 60000 / 1000) + ' s'; }
     function stepsView(st, allDone) {
         if (!st || !st.plan) return null;
         var cur = st.plan.indexOf(st.step), list = st.plan.map(function (n, i) {
             var state = allDone || i < cur ? 'done' : i === cur ? 'now' : 'todo';
-            return { name: n, text: stepText(n, st.sx, state === 'done'), state: state };
+            var ms = state === 'done' && st.tm ? st.tm[n] : 0;
+            return { name: n, text: stepText(n, st.sx, state === 'done') + (ms >= 50 ? ' · ' + secs(ms) : ''), state: state, ms: ms || 0 };
         });
         return { now: cur >= 0 ? list[cur].text : '', n: cur + 1, of: list.length, list: list };
     }
@@ -911,6 +953,6 @@ var AppUsb = (function () {
 
     return { failed: failed, setFailed: setFailed, clearFailed: clearFailed, supported: supported, on: on, setOn: setOn, init: init, want: want, refresh: refresh, has: has, size: size, installed: installed, install: install, pick: pick, find: find, readFile: readFile,
              list: list, details: details, remove: remove, onChange: function (fn) { fns.push(fn); }, offChange: function (fn) { fns = fns.filter(function (f) { return f !== fn; }); },
-             probe: probe, migrate: migrate, stepsView: stepsView, ROOT: ROOT, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
+             probe: probe, migrate: migrate, stepsView: stepsView, lastSteps: function (id) { var r = rec(id); return r && r.plan ? { plan: r.plan, step: r.step, sx: r.sx || {}, tm: r.tm || {} } : null; }, ROOT: ROOT, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
 })();
 if (typeof module !== 'undefined') module.exports = AppUsb;

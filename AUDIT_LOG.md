@@ -5,6 +5,45 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
+## Fix: fast updates of big apps were still slow (2026-12-03, build 214)
+
+Reported by imad: "the new patch zip system is not fast: even when there is only 1 patch file of 1 MB it still takes long,
+and the slowest parts are the second and third steps".
+
+### What was wrong
+
+1. **"Keeping the files that did not change" copied every one of them.** Build 209 made the new version in a new
+   folder, so each unchanged file (about 2000 in a big game) was copied on the drive with `copyFile`, one call each,
+   before the patch was even downloaded. On a USB drive that is minutes, whatever the patch's size.
+2. **One localStorage write and one start screen update per file.** The progress record was written for every file
+   copied or checked.
+3. **"Checking that every file is in place" read the size of every file** of the app, not only the ones that changed.
+
+### What changed
+
+- The installed folder **takes the new version's name** (one `UsbFs.rename`), then the patch is unpacked over it (or the
+  changed files are fetched), removed files are deleted. No file is copied. A note `<id>/updating.json` { from, to } is
+  written before the rename, so a cut update goes on in that folder at the next try (no second rename), and removed once
+  `saved.json` points to the new version. A changed file is deleted before it is fetched (an old file of the same size
+  was taken as already there). Patched updates keep no older copy for a rollback (the whole zip / file by file still do);
+  Control Panel still shows the version before.
+- Only the changed files are checked by size; progress is written at most every 250 ms.
+- **Each ticked step shows how long it took** on the start screen (`tm`, "· 2.4 s"), so the next slow update says which step.
+- GUIDE.md section 28.
+
+### Tests
+
+`MYPC_ONLY=appdelta` (section 61): no file copied and one rename on the 1.0.0 -> 1.1.0 patch, nothing left but `saved.json`
+and the new folder; an update cut by a network error goes on in the renamed folder; the changed files one by one are all
+fetched again. Also `appzip`, `appusb`, `installed`, unit tests.
+
+### Not proven on a real TV
+
+The rename of a folder of ~2000 files on Tizen 9 (`UsbFs.rename`) and the real time of each step. imad's next update will
+show the times.
+
+---
+
 ## Fix: progress lost on Quit (2026-12-03, build 213, SDK API 29)
 
 Reported by imad: "I played a game and it did not save when I clicked Quit in My PC's menu over the game".
