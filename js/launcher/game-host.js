@@ -405,7 +405,11 @@ var GameHost = (function () {
                     if (!mine(e) || typeof d.key !== 'string') break;          // a page the frame went on to (another site) cannot write the app's saves
                     var all = Store.get('game_' + id + '_data', {});
                     all[String(d.key)] = d.value;
-                    if (JSON.stringify(all).length <= SAVE_QUOTA) Store.set('game_' + id + '_data', all);
+                    var json = JSON.stringify(all);
+                    if (json.length <= SAVE_QUOTA) {
+                        Store.set('game_' + id + '_data', all);
+                        if (typeof SaveLog !== 'undefined') SaveLog.add(id, 'save', d.key, json.length);   // Control Panel > Installed apps
+                    }
                     break;
                 }
                 case 'score': if (mine(e) && (state === 'running' || state === 'paused')) submitScore(id, d.score, { player: d.player, players: d.players }); break;

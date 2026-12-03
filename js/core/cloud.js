@@ -242,6 +242,7 @@ var Cloud = (function () {
     return {
         catalog: catalog, apps: apps, refresh: refresh, fetchApp: fetchApp, clean: clean, url: URL,
         install: install, uninstall: uninstall, isInstalled: isInstalled, installedIds: installedIds,
+        installedAt: function (id) { var l = installedList(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return +l[i].at || 0; return 0; },
         onChange: function (fn) { listeners.push(fn); },
         stats: stats, statsCached: statsCached, count: count,
         key: CFG.apiKey, request: request,

@@ -229,7 +229,7 @@ var AppUsb = (function () {
                     var dir = appDir + '/' + s.key, entry = safePath(s.entry);
                     UsbFs.stat(dir + '/' + entry, function (e2, x) {
                         if (e2 || !x.exists) return next();
-                        var copy = { id: id, dir: dir, entry: entry, depth: entry.split('/').length - 1, uri: uri(dir + '/' + entry), v: s.v || '', name: s.name || '', drive: d.name, drivePath: d.path, at: s.at || 0, bytes: +s.bytes || 0, zip: !!s.zip };
+                        var copy = { id: id, dir: dir, entry: entry, depth: entry.split('/').length - 1, uri: uri(dir + '/' + entry), v: s.v || '', name: s.name || '', drive: d.name, drivePath: d.path, at: s.at || 0, bytes: +s.bytes || 0, zip: !!s.zip, n: +s.n || 0, how: s.how || '', pv: s.pv || '' };
                         found[id] = { at: Date.now(), copy: copy };
                         cb(copy);
                     });
@@ -358,6 +358,13 @@ var AppUsb = (function () {
     function has(id) { return !!load().apps[id]; }
     function size(id) { var r = load().apps[id]; return r && r.state === 'saved' ? +r.total || 0 : 0; }
     function set(id, o) { var r = load().apps[id] = load().apps[id] || {}; for (var k in o) r[k] = o[k]; save(); return r; }
+    // everything Control Panel > Installed apps shows about the installed copy (no drive read): null = not installed on a drive
+    function details(id) {
+        var r = rec(id);
+        if (!r) return null;
+        return { v: r.sv || '', nv: r.nv || '', state: r.state || 'wait', drive: r.drive || '', bytes: r.state === 'saved' ? +r.total || 0 : 0, n: +r.n || 0,
+                 ins: +r.ins || 0, upd: +r.upd || 0, how: r.how || '', zip: !!r.zip, pv: r.pv || '', err: r.err || '' };
+    }
     function list() {
         var a = load().apps, out = [];
         for (var id in a) out.push({ id: id, name: a[id].name || id, state: a[id].state || 'wait', v: a[id].sv || '', want: a[id].v || '', done: a[id].done || 0, total: a[id].total || 0, err: a[id].err || '', drive: a[id].drive || '' });
@@ -466,7 +473,9 @@ var AppUsb = (function () {
                                 // the version before stays as the way back (rollback); the one before that goes
                                 if (legacy) UsbFs.removeAny(oldDir, function () {});
                                 else if (old && old.prev && old.prev !== fl.key && old.prev !== old.key) rmdir(appDir + '/' + old.prev);
-                                set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: s.bytes, total: s.bytes, err: '', pv: s.pv || '', how: fl.how || '' });
+                                // when it was first installed and last updated, its file count (Control Panel > Installed apps)
+                                var was = rec(id) || {}, upd = s.pv || (was.sv && was.sv !== r.v) ? s.at : (+was.upd || 0);
+                                set(id, { state: 'saved', sv: r.v, nv: '', q: 0, checked: Date.now(), drive: drive.name, done: s.bytes, total: s.bytes, err: '', pv: s.pv || '', how: fl.how || '', n: s.n, ins: +was.ins || s.at, upd: upd, zip: !!s.zip });
                                 if (typeof Notify !== 'undefined' && !job.fast) Notify.show({ id: 'appusb', kind: 'ok', silent: gamePage, text: t('auDone').replace('%s', r.name || id).replace('%d', drive.name) });
                                 end(null);
                             });
@@ -901,7 +910,7 @@ var AppUsb = (function () {
     function clearFailed(id) { if (!id) { try { localStorage.removeItem(FAIL); } catch (e) {} return; } var f = lsGet(FAIL) || {}; if (f[id]) { delete f[id]; lsSet(FAIL, f); } }
 
     return { failed: failed, setFailed: setFailed, clearFailed: clearFailed, supported: supported, on: on, setOn: setOn, init: init, want: want, refresh: refresh, has: has, size: size, installed: installed, install: install, pick: pick, find: find, readFile: readFile,
-             list: list, remove: remove, onChange: function (fn) { fns.push(fn); }, offChange: function (fn) { fns = fns.filter(function (f) { return f !== fn; }); },
+             list: list, details: details, remove: remove, onChange: function (fn) { fns.push(fn); }, offChange: function (fn) { fns = fns.filter(function (f) { return f !== fn; }); },
              probe: probe, migrate: migrate, stepsView: stepsView, ROOT: ROOT, now: function () { kick(0); }, _state: function () { return { run: run && run.id, st: load() }; } };
 })();
 if (typeof module !== 'undefined') module.exports = AppUsb;
