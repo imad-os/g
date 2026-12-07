@@ -296,6 +296,14 @@ var App = (function () {
 
     // game page: no desktop at all, only the game layer
     function startGame(id) {
+        // a My PC account: the online copy first (owner report 2026-12-07: "it used my PC's progress instead of the newest"). The
+        // desktop read it when it started, but that can be hours ago (a PC's browser tab left open) or it did not answer in time.
+        // The game reads its saves when it opens, so they must be the newest ones; offline or slow (6 s): what this device has.
+        var pid = Profiles.current().id;
+        if (Accounts.signedIn(pid)) return Accounts.pull(pid, 6000, function () { startGameNow(id); });
+        startGameNow(id);
+    }
+    function startGameNow(id) {
         $('desktop').hidden = true;
         if (window.Themes) Themes.apply();             // the game page builds no desktop: the profile's theme for the loading screen, My PC's menu, cards
         var go = function (g) {
@@ -471,7 +479,7 @@ var App = (function () {
         // a profile that is a My PC account: bring its progress from the other TV or phone first (not when a game closes)
         var cur = Profiles.current().id;
         if (!param('from') && !param('synced') && Accounts.signedIn(cur)) {
-            return Accounts.pull(cur, 2500, function (changed) {
+            return Accounts.pull(cur, 4000, function (changed) {
                 if (changed) return location.replace(page('?synced=1'));
                 desktop();
             });

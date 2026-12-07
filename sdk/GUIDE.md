@@ -173,6 +173,12 @@ still slow down a hidden page by itself. Standalone, outside My PC, the SDK does
 **Profiles and player accounts belong to My PC.** It has user profiles and player accounts and syncs them to the cloud
 itself. Your app only sees `info.profile` and keeps progress with `MyPC.save` / `MyPC.load`, which are already per
 profile and backed up. **Never** build your own login, accounts, cloud saves, name entry for scores, Firebase or backend.
+With a player account, the **newest online copy always wins**: before your app opens, My PC reads the account's copy (6 s at
+most) and gives you those saves; a save this device made on an older copy, after another device played your app, never goes
+up over it (My PC keeps this device's version in Control Panel > Accounts > Earlier copies). Offline, `MyPC.load` gives what
+this device has, and what you save goes up when the network is back unless another device played meanwhile. So: load in
+`onInit`, and never write a save back unchanged "just in case" at start. Only `MyPC.save` (and the USB copy's `localStorage`)
+follow the account; your site's own `localStorage` and `MyPC.files` stay on the device.
 
 Check `MyPC.apiLevel` before using a newer API (3 multiplayer, 4 pad, 7 bluetooth, 8 sensors, 9 gamepad, 10 net / ai / mic, 11 error reports, 12 notify / launch, 13 text, 14 drive, 15 no input while paused, 16 usb / copy, 17 video / back / keys / keyboard, 18 every button to the app: Back as `cancel`, `onInput` returns `false` = nothing to close, 19 `MyPC.buttons`, 22 `MyPC.bug`, 23 the USB copy (`MyPC.offline`), 24 `MyPC.stt` speech to text, 25 `MyPC.open` + `MyPC.usb.remove`, 26 `MyPC.open` over the app + `MyPC.init({ uses })`, 27 `MyPC.music`: MyMusic's playlists and radio stations played under your app, 28 `MyPC.files`: your app's own folder on a USB drive) and hide the feature
 when it is missing.

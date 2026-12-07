@@ -109,8 +109,20 @@
 - **Player accounts** (owner decision): a profile is created with a **unique username** (plain, like `imad12`, not tied to a TV) and a
   **required password**; Profiles > **Sign in** adds an existing account to a TV or phone with its progress. Per profile switch "Ask for the
   password" (Settings > Accounts). `js/core/accounts.js` = Firebase Auth REST (`<username>@players.mypc.app`), cloud copy Firestore
-  `players/<uid>` (only that account) as `data.<game id>.<key>` + `settings.<key>` (uploads write only the parts changed on this device, `arc_dev_acct_parts`, with an updateMask `data.\`<id>\`` / `settings.\`<key>\``, never the whole map; the whole doc only when missing or still old; a newer cloud copy at start keeps the parts changed here after it; an old single `blob` string is merged in and removed; a newer cloud copy never deletes local keys it lacks; upload falls back to the old shape on 403 with rules older than build 71), secrets in `arc_dev_acct` (never in the TV backup), newest copy wins (pulled at start, pushed
+  `players/<uid>` (only that account) as `data.<game id>.<key>` + `settings.<key>` (uploads write only the parts changed on this device, `arc_dev_acct_parts`, with an updateMask `data.\`<id>\`` / `settings.\`<key>\``, never the whole map; the whole doc only when missing or still old; a part changed online since this device's copy of it wins over a local change (see "Which copy wins"); an old single `blob` string is merged in and removed; a newer cloud copy never deletes local keys it lacks; upload falls back to the old shape on 403 with rules older than build 71), secrets in `arc_dev_acct` (never in the TV backup), newest online copy wins (pulled at start and before a game opens, pushed
   after changes). Old local profiles keep working; Settings > Accounts > "Create an account for this profile" turns one into an account.
+- **Which copy wins (owner report 2026-12-07, build 215: "when I connected to my PC it used my PC's progress instead of the newest,
+  my data was lost")**: a local change used to count as newer by its TIME, so a device with an old save (a PC tab left open, a game
+  that writes its save at start) put it over the account. Now (`js/core/accounts.js` `sync` / `reconcile`) every upload READS the cloud
+  copy first; each part (a game's saves `g:<id>`, a setting `s:<key>`) remembers the cloud copy its local value is based on
+  (`arc_dev_acct_base`); the cloud keeps each part's time in `settings._pt` { at, base, g, s } (inside settings: no rules change; never a
+  profile key). A part changed online since its base = **the online copy wins**, even over a later local write; this device's version of
+  a game is kept first (`arc_dev_acct_prev`, 12 per profile, 1.5 MB; Control Panel > Accounts > Earlier copies, Restore = it goes up and
+  wins; the replaced one is kept) + Notify card `acct-sync`. A copy an older build wrote (`_pt.at != at`) = compared by the whole copy's
+  time. Writes are later than the copy they follow whatever the device clock (`stampNow`), with an `updateTime` precondition (a write
+  between read and write = read again). The game page (`?play=`) pulls (6 s) BEFORE the game opens; desktop start 4 s; a desktop
+  page left open syncs again when shown after 2 min. A pull past its timeout is dropped (never applied under a running game).
+  Tests: `MYPC_ONLY=accounts` (section 36).
 - **Game controllers first** (owner decision): apps must use every controller button. `Input.onPadRaw` reports every button / axis
   change; `game-host.js` forwards it to installed apps (`gp` messages, only while running) as `MyPC.gamepad` (API 9; standalone the
   SDK polls the pads itself and maps them to actions like `Input`).
