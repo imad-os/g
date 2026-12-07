@@ -15,6 +15,7 @@
  *   Accounts.check(pid, pw, cb)               the password of a profile (offline first). cb(ok, err)
  *   Accounts.changePassword(pid, old, pw, cb)
  *   Accounts.pull(pid, timeout, cb)           brings the cloud copy if it is newer. cb(changed)
+ *   Accounts.copies(pid) / restore(pid, i) / dropCopy(pid, i)   this device's versions the online copy replaced
  *   Accounts.start()                          desktop page: upload what changed a little after it changes
  * Errors: 'taken', 'wrong', 'weak', 'invalid', 'many', 'offline', 'full', 'error'. */
 var Accounts = (function () {
@@ -151,7 +152,7 @@ var Accounts = (function () {
     function keysOf(d) {
         var out = legacyOf(d), k, id, any = !!out;
         out = out || {};
-        if (d.settings && typeof d.settings === 'object') { any = true; for (k in d.settings) out[k] = d.settings[k]; }
+        if (d.settings && typeof d.settings === 'object') { any = true; for (k in d.settings) if (k !== '_pt') out[k] = d.settings[k]; }
         if (d.data && typeof d.data === 'object') {
             any = true;
             for (id in d.data) {
@@ -225,98 +226,267 @@ var Accounts = (function () {
     function quote(name) { return '`' + String(name).replace(/[\\`]/g, '\\$&') + '`'; }
     var META = ['user', 'name', 'color', 'av', 'photo', 'size', 'at', 'from'];
 
-    // newer cloud copy -> this device; what changed here since the last upload is kept when it is newer still
-    function take(pid, data) {
-        var mine = dirtyMap()[pid] || 0, keep = mine > ms(data.at) ? getParts(pid) : null;
-        if (!apply(pid, data, keep)) return false;
-        var cur = sec(pid);
-        if (cur) { cur.at = ms(data.at); cur.v2 = !legacyOf(data); setSec(pid, cur); }
-        if (legacyOf(data)) setDirty(pid, Date.now());          // written again in the new shape, without the blob
-        else if (!keep) { setParts(pid, null); setDirty(pid, 0); }
+    /* ---------------- which copy wins (owner report 2026-12-07, build 215) ----------------
+     * imad: "when I connected to my PC it used my PC's progress instead of the newest, my data was overwritten and lost".
+     * Before build 215 a change made here counted as newer than the cloud copy when its TIME was later, so a PC that still had
+     * last week's save (and a game that writes its save when it starts) put that old save over the progress made on the TV.
+     * Now each part of the profile (a game's saves, a setting) remembers which cloud copy this device's value came from
+     * ("base", arc_dev_acct_base, kept over page changes). Before anything goes up My PC reads the cloud copy first:
+     *   - a part changed here whose cloud copy did NOT change since its base: this device's change goes up (progress made here,
+     *     also offline, is never lost);
+     *   - a part whose cloud copy changed since (played on another device): THE ONLINE COPY WINS, also when the change here is
+     *     later in time. This device's version of a game is kept first (arc_dev_acct_prev, Control Panel > Accounts > Earlier
+     *     copies, Restore) and a card says so.
+     * The cloud document keeps the time of each part in settings._pt = { at, base, g: { <game>: ms }, s: { <setting>: ms } }
+     * (inside settings so the published rules accept it as they are; never a profile key, it is not a string). _pt.at = the
+     * document's at when _pt was written: a copy written later by an older build counts as "everything changed at at";
+     * a part _pt does not list changed at _pt.base at the latest. */
+    var BASE = 'arc_dev_acct_base', PREV = 'arc_dev_acct_prev', PREV_MAX = 12, PREV_CHARS = 1500000;
+    var PT = '_pt', lastSync = 0, prevHooks = [];
+    function baseMap() { var m = Store.rawGet(BASE); return m && typeof m === 'object' ? m : {}; }
+    function nameOf(w) { return w.g ? 'g:' + w.g : 's:' + w.s; }
+    function baseOf(pid, w) {
+        var b = baseMap()[pid], v = b ? b[nameOf(w)] : undefined;
+        return v !== undefined ? ms(v) : ms((sec(pid) || {}).at);
+    }
+    function setBase(pid, name, v) {
+        var m = baseMap(), b = m[pid] || {};
+        if (v === null) delete b[name]; else b[name] = v;
+        if (Object.keys(b).length) m[pid] = b; else delete m[pid];
+        try { localStorage.setItem(BASE, JSON.stringify(m)); } catch (e) {}
+    }
+    // the cloud copy's pt, when it still describes this document (an older build wrote after it otherwise)
+    function ptOf(data) { var pt = data && data.settings && data.settings[PT]; return pt && typeof pt === 'object' && ms(pt.at) === ms(data.at) ? pt : null; }
+    // when the cloud copy of a part last changed (at the latest)
+    function stampOf(data, w) {
+        var pt = ptOf(data);
+        if (!pt) return ms(data.at);
+        var m = w.g ? pt.g : pt.s, v = m && typeof m === 'object' ? m[w.g || w.s] : undefined;
+        return v !== undefined ? ms(v) : ms(pt.base);
+    }
+    function pick(keys, w) {
+        var out = {}, n = 0;
+        for (var k in keys) { var x = partOf(k); if (x && (w.g ? x.g === w.g : x.s === w.s)) { out[k] = keys[k]; n++; } }
+        return n ? out : null;
+    }
+    function same(a, b) {
+        var ka = Object.keys(a || {}).sort(), kb = Object.keys(b || {}).sort();
+        if (ka.join('\n') !== kb.join('\n')) return false;
+        for (var i = 0; i < ka.length; i++) if (String(a[ka[i]]) !== String(b[ka[i]])) return false;
         return true;
     }
 
-    function upload(pid, cb) {
+    // this device's version of a game, kept before the online copy replaces it (newest first, on this device only)
+    function prevAll() { var m = Store.rawGet(PREV); return m && typeof m === 'object' ? m : {}; }
+    function prevSave(m) {
+        // past PREV_CHARS the oldest copies go first (a save is at most 64 KB, so this keeps many)
+        for (;;) {
+            var json = JSON.stringify(m);
+            if (json.length <= PREV_CHARS) { try { localStorage.setItem(PREV, json); return; } catch (e) {} }
+            var oldest = null, op = null;
+            for (var p in m) for (var i = 0; i < m[p].length; i++) if (!oldest || m[p][i].at < oldest.at) { oldest = m[p][i]; op = p; }
+            if (!oldest) return;
+            m[op].splice(m[op].indexOf(oldest), 1);
+            if (!m[op].length) delete m[op];
+        }
+    }
+    function keepCopy(pid, w, keys, cloudAt) {
+        var m = prevAll(), l = m[pid] || [];
+        l.unshift({ part: nameOf(w), game: w.g || '', at: Date.now(), cloud: cloudAt, keys: keys });
+        if (l.length > PREV_MAX) l.length = PREV_MAX;
+        m[pid] = l;
+        prevSave(m);
+    }
+    function copies(pid) { var l = prevAll()[pid] || []; return l.map(function (c) { return { part: c.part, game: c.game, at: c.at, cloud: c.cloud, size: JSON.stringify(c.keys).length }; }); }
+    // puts an earlier copy back (it becomes this device's newest change, so it goes up and wins); the version it replaces is kept
+    function restore(pid, i) {
+        var m = prevAll(), l = m[pid] || [], c = l[i];
+        if (!c) return false;
+        var w = c.game ? { g: c.game } : { s: c.part.slice(2) }, now = pick(snapshot(pid), w), pre = prefix(pid), k;
+        l.splice(i, 1);
+        if (l.length) m[pid] = l; else delete m[pid];
+        prevSave(m);
+        if (now && !same(now, c.keys)) keepCopy(pid, w, now, ms((sec(pid) || {}).at));
+        try {
+            // the copy's keys come back, keys it did not have go: the game sees exactly the version kept
+            for (k in (now || {})) if (!(k in c.keys)) localStorage.removeItem(pre + k);
+            for (k in c.keys) if (okKey(k, c.keys[k])) localStorage.setItem(pre + k, c.keys[k]);
+            localStorage.setItem('arc_dev_backup_dirty', '1');
+        } catch (e) {}
+        // asked for by the player: it goes up even over a newer online copy (based on "the end of time")
+        setBase(pid, nameOf(w), 9e15);
+        var add = { g: {}, s: {} };
+        if (w.g) add.g[w.g] = 1; else add.s[w.s] = 1;
+        addParts(pid, add);
+        setDirty(pid, Date.now());
+        if (pid === Store.profile()) schedule(pid, 1000);
+        return true;
+    }
+    function dropCopy(pid, i) { var m = prevAll(), l = m[pid] || []; if (!l[i]) return false; l.splice(i, 1); if (l.length) m[pid] = l; else delete m[pid]; prevSave(m); return true; }
+
+    /* The cloud copy (just read) meets this device. Returns { took, replaced: [game ids] }.
+     * Parts changed here whose cloud copy changed since their base lose (kept first when they are a game's saves);
+     * the cloud copy then comes here when it is newer than the one this device had (parts still changed here stay). */
+    function reconcile(pid, data) {
+        var s = sec(pid), out = { took: false, replaced: [] };
+        if (!s) return out;
+        var parts = getParts(pid), cloud = keysOf(data) || {}, local = null, lost = 0, k;
+        var fresh = !ms(s.at);                         // first copy on this device (sign in on a device with its own profile)
+        function lose(w) {
+            var cv = pick(cloud, w);
+            if (!cv) return false;                     // the cloud never had this part: nothing newer online, this device's goes up
+            local = local || snapshot(pid);
+            var lv = pick(local, w);
+            if (w.g && lv && !same(lv, cv)) { keepCopy(pid, w, lv, stampOf(data, w)); out.replaced.push(w.g); }
+            setBase(pid, nameOf(w), null);
+            lost++;
+            return true;
+        }
+        for (k in parts.g) if (stampOf(data, { g: k }) > baseOf(pid, { g: k }) && lose({ g: k })) delete parts.g[k];
+        for (k in parts.s) if (stampOf(data, { s: k }) > baseOf(pid, { s: k }) && lose({ s: k })) delete parts.s[k];
+        if (lost) setParts(pid, parts);
+        if (fresh) {
+            // nothing on this device was based on the account: every game that differs is kept before the account's comes
+            local = local || snapshot(pid);
+            var seen = {};
+            for (k in cloud) {
+                var w = partOf(k);
+                if (!w || !w.g || seen[w.g] || parts.g[w.g]) continue;
+                seen[w.g] = 1;
+                var lv = pick(local, w);
+                if (lv && !same(lv, pick(cloud, w))) { keepCopy(pid, w, lv, stampOf(data, w)); out.replaced.push(w.g); }
+            }
+        }
+        if (ms(data.at) > ms(s.at) || lost) {
+            var any = Object.keys(parts.g).length || Object.keys(parts.s).length;
+            out.took = apply(pid, data, any ? parts : null);
+            var cur = sec(pid);
+            if (cur) { cur.at = Math.max(ms(cur.at), ms(data.at)); cur.v2 = !legacyOf(data); setSec(pid, cur); }
+            if (legacyOf(data)) setDirty(pid, Date.now());          // written again in the new shape, without the blob
+            else if (!any) { setParts(pid, null); setDirty(pid, 0); }
+        }
+        if (out.replaced.length) told(pid, out.replaced);
+        return out;
+    }
+    function told(pid, games) {
+        for (var i = 0; i < prevHooks.length; i++) try { prevHooks[i](pid, games); } catch (e) {}
+        if (typeof Notify === 'undefined' || typeof I18n === 'undefined') return;
+        try { Notify.show({ id: 'acct-sync', kind: 'info', title: I18n.t('syncNewerTitle'), text: I18n.t('syncNewerText') }); } catch (e2) {}
+    }
+
+    // The cloud copy first, then what changed here (only the parts that won). cb(err, took, replaced). gone(): the caller
+    // stopped waiting (the game opened with what this device had): nothing is applied any more.
+    function sync(pid, cb, gone, again) {
         cb = cb || function () {};
+        gone = gone || function () { return false; };
         var s = sec(pid);
         if (!s || !s.uid) return cb('signedout');
-        var parts = getParts(pid), started = Date.now();
-        setParts(pid, null);
-        function fail(e) { addParts(pid, parts); cb(e === 'network' ? 'offline' : e); }
         token(pid, function (err, t) {
-            if (err) return fail(err);
+            if (err) return cb(err);
+            if (gone()) return cb('late');
             var path = 'players/' + s.uid;
-            function saved(d, v2) {
-                var now = sec(pid);
-                if (now) { now.at = d.at; now.v2 = v2; setSec(pid, now); }
-                if ((dirtyMap()[pid] || 0) <= started) setDirty(pid, 0);
-                cb(null);
-            }
-            function whole() {
-                var d = docFor(pid);
-                if (d.size > MAX_BLOB) return fail('too big');
-                Cloud.patch(path, d, null, 10000, function (e2) {
-                    // rules from before data / settings (not published again): the old single-blob shape
-                    if (e2 === 'http 403') {
-                        var old = docFor(pid, true); old.at = d.at;
-                        return Cloud.patch(path, old, null, 10000, function (e3) { if (e3) return fail(e3); saved(old, false); }, t);
-                    }
-                    if (e2) return fail(e2);
-                    saved(d, true);
-                }, t);
-            }
-            function some() {
-                var keys = snapshot(pid), full = docFor(pid), d = {}, fields = META.slice(), i, k, w;
-                if (full.size > MAX_BLOB) return fail('too big');
-                for (i = 0; i < META.length; i++) if (full[META[i]] !== undefined) d[META[i]] = full[META[i]];
-                d.data = {}; d.settings = {};
-                for (k in parts.g) { fields.push('data.' + quote(k)); if (full.data[k]) d.data[k] = full.data[k]; }
-                for (k in parts.s) { fields.push('settings.' + quote(k)); if (keys[k] !== undefined && (w = partOf(k)) && w.s) d.settings[k] = keys[k]; }
-                if (!Object.keys(d.data).length) delete d.data;              // nothing in the body that is not in the mask
-                if (!Object.keys(d.settings).length) delete d.settings;
-                Cloud.patchMask(path, d, fields, { exists: true }, 10000, function (e2) {
-                    if (e2 === 'notfound' || e2 === 'http 403') return whole();
-                    if (e2) return fail(e2);
-                    saved(d, true);
-                }, t);
-            }
-            if (s.v2) return some();
-            // first upload from this device: is the cloud copy already in the new shape?
-            Cloud.get(path, 8000, function (e2, data) {
-                if (e2 === 'notfound') return whole();
-                if (e2 || !data) return fail(e2 || 'error');
-                if (!legacyOf(data) && data.data) return some();
-                if (ms(data.at) > ms(s.at)) take(pid, data); else migrate(pid, data);
-                whole();
+            Cloud.get(path, 8000, function (e2, data, ut) {
+                if (gone()) return cb('late');
+                if (e2 && e2 !== 'notfound') return cb(e2 === 'network' ? 'offline' : e2);
+                lastSync = Date.now();
+                var r = { took: false, replaced: [] };
+                if (!e2 && data) {
+                    if (legacyOf(data) && !(ms(data.at) > ms(s.at)) && migrate(pid, data) > 0) r.took = true;
+                    var r2 = reconcile(pid, data);
+                    r.took = r.took || r2.took; r.replaced = r2.replaced;
+                }
+                var parts = getParts(pid);
+                var want = e2 === 'notfound' || !!dirtyMap()[pid] || Object.keys(parts.g).length || Object.keys(parts.s).length || (data && legacyOf(data));
+                if (!want) return cb(null, r.took, r.replaced);
+                write(pid, t, path, e2 === 'notfound' ? null : data, ut, function (e3) {
+                    // someone wrote between the read and the write: read again (once) and decide again
+                    if (e3 === 'conflict' && !again) return sync(pid, function (e4, took2, rep2) { cb(e4, r.took || took2, r.replaced.concat(rep2 || [])); }, gone, true);
+                    cb(e3 || null, r.took, r.replaced);
+                });
             }, t);
         });
     }
 
-    // newer copy in the cloud (played on another device) -> it comes here (except what changed here after it)
+    // writes this device's parts that won (data: the cloud copy just read, null: there is none)
+    function write(pid, t, path, data, ut, cb) {
+        var parts = getParts(pid), started = Date.now();
+        // every write is later than the copy it follows, whatever this device's clock says (a clock behind would make the next
+        // device think nothing changed): at = past the copy just read and every time in it
+        var pt0 = ptOf(data), after = data ? Math.max(ms(data.at), pt0 ? ms(pt0.base) : 0) : 0, k0;
+        if (pt0) for (k0 in (pt0.g || {})) after = Math.max(after, ms(pt0.g[k0]));
+        if (pt0) for (k0 in (pt0.s || {})) after = Math.max(after, ms(pt0.s[k0]));
+        function stampNow() { return Math.max(Date.now(), after + 1); }
+        setParts(pid, null);
+        function fail(e) { addParts(pid, parts); cb(e === 'network' ? 'offline' : e); }
+        function saved(d, v2) {
+            var now = sec(pid), k;
+            if (now) { now.at = d.at; now.v2 = v2; setSec(pid, now); }
+            // uploaded parts are based on this copy now; one written again meanwhile keeps this copy as its base
+            var again = getParts(pid);
+            for (k in parts.g) setBase(pid, 'g:' + k, again.g[k] ? d.at : null);
+            for (k in parts.s) setBase(pid, 's:' + k, again.s[k] ? d.at : null);
+            if ((dirtyMap()[pid] || 0) <= started) setDirty(pid, 0);
+            cb(null);
+        }
+        function whole() {
+            var d = docFor(pid);
+            if (d.size > MAX_BLOB) return fail('too big');
+            d.at = stampNow();
+            d.settings[PT] = { at: d.at, base: d.at, g: {}, s: {} };
+            Cloud.patch(path, d, ut ? { updateTime: ut } : (data ? null : { exists: false }), 10000, function (e2) {
+                if (e2 === 'conflict') return fail('conflict');
+                // rules from before data / settings (not published again): the old single-blob shape
+                if (e2 === 'http 403') {
+                    var old = docFor(pid, true); old.at = d.at;
+                    return Cloud.patch(path, old, null, 10000, function (e3) { if (e3) return fail(e3); saved(old, false); }, t);
+                }
+                if (e2) return fail(e2);
+                saved(d, true);
+            }, t);
+        }
+        function some() {
+            var keys = snapshot(pid), full = docFor(pid), d = {}, fields = META.slice(), i, k, w, at = full.at = stampNow();
+            if (full.size > MAX_BLOB) return fail('too big');
+            for (i = 0; i < META.length; i++) if (full[META[i]] !== undefined) d[META[i]] = full[META[i]];
+            d.data = {}; d.settings = {};
+            var pt = ptOf(data), np = { g: {}, s: {} }, ptPath = 'settings.' + quote(PT);
+            for (k in parts.g) { fields.push('data.' + quote(k)); if (full.data[k]) d.data[k] = full.data[k]; np.g[k] = at; }
+            for (k in parts.s) { fields.push('settings.' + quote(k)); if (keys[k] !== undefined && (w = partOf(k)) && w.s) d.settings[k] = keys[k]; np.s[k] = at; }
+            if (pt) {
+                d.settings[PT] = { at: at };
+                fields.push(ptPath + '.at');
+                for (k in np.g) fields.push(ptPath + '.g.' + quote(k));
+                for (k in np.s) fields.push(ptPath + '.s.' + quote(k));
+                if (Object.keys(np.g).length) d.settings[PT].g = np.g;
+                if (Object.keys(np.s).length) d.settings[PT].s = np.s;
+            } else {
+                // first _pt on this document (or an older build wrote after it): a part it does not list changed at the latest
+                // when the copy just read was written
+                d.settings[PT] = { at: at, base: ms(data.at), g: np.g, s: np.s };
+                fields.push(ptPath);
+            }
+            if (!Object.keys(d.data).length) delete d.data;              // nothing in the body that is not in the mask
+            Cloud.patchMask(path, d, fields, ut ? { updateTime: ut } : { exists: true }, 10000, function (e2) {
+                if (e2 === 'conflict') return fail('conflict');
+                if (e2 === 'notfound' || e2 === 'http 403') return whole();
+                if (e2) return fail(e2);
+                saved(d, true);
+            }, t);
+        }
+        if (!data || legacyOf(data) || !data.data) return whole();
+        some();
+    }
+
+    function upload(pid, cb) { sync(pid, function (err) { (cb || function () {})(err || null); }); }
+
+    // newer copy in the cloud (played on another device) -> it comes here, then what changed here goes up. cb(changed).
+    // Past timeout the caller goes on with what this device has, and this answer is dropped (nothing applied late).
     function pull(pid, timeout, cb) {
         var s = sec(pid);
         if (!s || !s.uid || !s.rt) return cb(false);
         var done = false, tm = setTimeout(function () { finish(false); }, timeout || 3000);
         function finish(v) { if (done) return; done = true; clearTimeout(tm); cb(v); }
-        token(pid, function (err, t) {
-            if (err) return finish(false);
-            Cloud.get('players/' + s.uid, 8000, function (e2, data) {
-                if (done) return;
-                if (e2 === 'notfound') { upload(pid); return finish(false); }
-                if (e2 || !data) return finish(false);
-                var cur = sec(pid);
-                if (cur && !legacyOf(data) && data.data && !cur.v2) { cur.v2 = true; setSec(pid, cur); }
-                if (ms(data.at) > ms(s.at)) {
-                    var ok = take(pid, data);
-                    if (dirtyMap()[pid]) schedule(pid, 3000);
-                    return finish(ok);
-                }
-                var added = migrate(pid, data);
-                if (added) { upload(pid); return finish(added > 0); }
-                if (dirtyMap()[pid]) schedule(pid, 3000);
-                finish(false);
-            }, t);
-        });
+        sync(pid, function (err, took) { finish(!!took); }, function () { return done; });
     }
 
     function schedule(pid, delay) {
@@ -334,16 +504,30 @@ var Accounts = (function () {
         var m = /^arc_(p\d+)_/.exec(k), pid = m ? m[1] : (k === 'arc_profiles' ? Store.profile() : null);
         if (!pid || !sec(pid) || /_cloud_apps$/.test(k)) return;
         var w = m ? partOf(k.slice(m[0].length)) : null;
-        if (w) { var p = getParts(pid); if (w.g) p.g[w.g] = 1; else p.s[w.s] = 1; setParts(pid, p); }
+        if (w) {
+            var p = getParts(pid), b = baseMap()[pid];
+            if (w.g) p.g[w.g] = 1; else p.s[w.s] = 1;
+            setParts(pid, p);
+            // the copy this change is based on: the one this device has now
+            if (!b || b[nameOf(w)] === undefined) setBase(pid, nameOf(w), ms((sec(pid) || {}).at));
+        }
         var d = dirtyMap()[pid] || 0, now = Date.now();
         if (now - d > 2000) setDirty(pid, now);
         if (pid === Store.profile()) schedule(pid);
     });
 
+    var RECHECK = 2 * 60 * 1000;
     function start() {
         started = true;
         var pid = Store.profile();
         if (sec(pid) && dirtyMap()[pid]) schedule(pid, 5000);
+        // a page left open (a PC's browser tab): back to it, the online copy is read again before anything goes up
+        document.addEventListener('visibilitychange', function () {
+            var p = Store.profile();
+            if (document.hidden || !signedIn(p) || busy || Date.now() - lastSync < RECHECK) return;
+            busy = true;
+            sync(p, function () { busy = false; });
+        });
     }
 
     /* ---------------- the account flows ---------------- */
@@ -384,14 +568,8 @@ var Accounts = (function () {
             var before = sec(pid);
             link(pid, user, pw, r);
             if (before && before.uid === r.localId) { var s = sec(pid); s.at = ms(before.at); setSec(pid, s); }
-            Cloud.get('players/' + r.localId, 8000, function (e2, data) {
-                var cur = sec(pid);
-                if (!e2 && data && cur && (ms(data.at) > ms(cur.at) || fresh)) {
-                    take(pid, data);
-                    if (dirtyMap()[pid]) upload(pid);
-                } else if (e2 === 'notfound' || (cur && dirtyMap()[pid]) || (!e2 && data && migrate(pid, data))) upload(pid);
-                cb(null, pid);
-            }, r.idToken);
+            // the account's copy first (it wins over this device's, which is kept when it differs), then what is only here goes up
+            sync(pid, function () { cb(null, pid); });
         });
     }
 
@@ -440,7 +618,8 @@ var Accounts = (function () {
 
     return {
         signUp: signUp, signIn: signIn, check: check, changePassword: changePassword, forget: forget,
-        pull: pull, upload: upload, start: start, isAccount: isAccount, signedIn: signedIn, asks: asks,
+        pull: pull, upload: upload, sync: sync, start: start, copies: copies, restore: restore, dropCopy: dropCopy,
+        onReplaced: function (fn) { prevHooks.push(fn); }, isAccount: isAccount, signedIn: signedIn, asks: asks,
         unlocked: unlocked, unlock: unlock, validName: validName, clean: clean,
         token: token, uid: function (pid) { var s = sec(pid); return s && s.uid && s.rt ? s.uid : ''; }, _sha256: sha256, _secrets: all
     };

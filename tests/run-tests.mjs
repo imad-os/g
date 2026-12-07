@@ -403,6 +403,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'speedy') { await speedyTests(browser, base); await speedyDriveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'accounts') { await accountTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'quitsave') { await quitSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'installed') { await installedAppsTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'audit') { await auditTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -3698,154 +3699,7 @@ async function main() {
         for (const pg of [tv, P2]) await pg.context().close();
     }
 
-    console.log('36. player accounts: unique username + password, per-profile cloud copy, phone sign-in, password lock');
-    {
-        const db = {};
-        const tv = await newPage(browser, base, db);
-        await routeHosted(tv, { offline: true });
-        await tv.goto(base + 'index.html');
-        await tv.waitForSelector('#desk-icons .dicon');
-        check(await tv.evaluate(() => Accounts._sha256('abc')) === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'SHA-256 of "abc" is the standard value');
-        const okKey = (pg) => pg.evaluate(() => [...document.querySelectorAll('#namer-keys button')].pop().click());
-        const typeIn = async (pg, txt) => { await pg.waitForFunction(() => window.ProfilesUI && Keyboard.isOpen()); await pg.keyboard.type(txt); await okKey(pg); };
-        const toast = (pg) => pg.evaluate(() => document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent);
-        // a local profile becomes an account (Settings > Accounts)
-        await tv.evaluate(() => { Store.set('game_snake_lvl', 5); Win.open('settings'); });
-        await tv.evaluate(() => document.querySelector('[data-page="accounts"]').click());
-        const makeRow = await tv.evaluate(() => { const b = [...document.querySelectorAll('.set-row')].find((x) => /Create an account/.test(x.textContent)); if (b) b.click(); return !!b; });
-        check(makeRow, 'Settings > Accounts offers "Create an account for this profile" on a local profile');
-        await typeIn(tv, 'Imad12');
-        check(await tv.evaluate(() => document.getElementById('namer-title').textContent) === 'Password', 'the username is lower case and the password comes next');
-        await typeIn(tv, 'short');
-        check(/at least 6/.test(await toast(tv)), 'a password under 6 characters is refused: ' + await toast(tv));
-        await typeIn(tv, 'Secret#1'); await typeIn(tv, 'Secret#2');
-        check(/not the same/.test(await toast(tv)), 'two different passwords are refused');
-        await typeIn(tv, 'Secret#1'); await typeIn(tv, 'Secret#1');
-        await tv.waitForFunction(() => !!Profiles.current().user, null, { timeout: 5000 }).catch(() => {});
-        const uid = db.auth['imad12@players.mypc.app'] && db.auth['imad12@players.mypc.app'].uid;
-        await tv.waitForFunction(() => true);
-        await tv.waitForTimeout(300);
-        check(!!uid && await tv.evaluate(() => Profiles.current().id === 'p1' && Profiles.current().user === 'imad12'), 'the account imad12 is created in Firebase Authentication and linked to this profile');
-        check(!!db.players[uid] && db.players[uid].data.snake.lvl === '5' && db.players[uid].user === 'imad12', 'the profile\'s saves are in players/<uid> (data.<game>.<key>)');
-        check(typeof db.players[uid].settings === 'object' && !Object.keys(db.players[uid].settings).some((k) => /^game_/.test(k)) && !('blob' in db.players[uid]),
-            'other keys are in settings; no old blob field');
-        check(db.playerAuth.every((t) => t.indexOf('id-' + uid) === 0), 'players/<uid> is only reached with that account\'s token');
-        const ls = await tv.evaluate(() => Object.keys(localStorage).map((k) => k + '=' + localStorage.getItem(k)).join('\n'));
-        check(ls.indexOf('Secret#1') < 0 && JSON.stringify(db.players[uid]).indexOf('Secret#1') < 0, 'the password is stored nowhere in plain text');
-        check(await tv.evaluate(() => !Object.keys(Backup.snapshot()).some((k) => /acct/.test(k)) && Backup.snapshot().arc_profiles.indexOf('imad12') > 0), 'the TV backup has the username but not the account\'s token or check code');
-        check(await tv.evaluate(() => /Account imad12/.test(document.querySelector('.set-card').textContent) && !!document.querySelector('.set-qr svg')), 'Settings shows the account and a "Use on your phone" QR code');
-        await tv.evaluate(() => Win.close());
-        // the same username can't be taken twice
-        await tv.evaluate(() => ProfilesUI.open());
-        await tv.focus('#profile-new'); await tv.keyboard.press('Enter');
-        await typeIn(tv, 'imad12'); await typeIn(tv, 'other99'); await typeIn(tv, 'other99');
-        await tv.waitForFunction(() => /already exists/.test(document.getElementById('toast').textContent), null, { timeout: 5000 }).catch(() => {});
-        check(/Username already exists/.test(await toast(tv)) && await tv.evaluate(() => Keyboard.isOpen() && document.getElementById('namer-text').textContent === 'imad12'), 'a taken username shows "Username already exists" and asks for another one');
-        await tv.evaluate(() => Keyboard.close());
-        await tv.evaluate(() => ProfilesUI.close());
-        check(await tv.evaluate(() => Profiles.list().length) === 1, 'no profile is added for a taken username');
-
-        // a phone signs in to the same account and continues
-        const ph = await newPage(browser, base, db, { phone: true });
-        await routeHosted(ph, { offline: true });
-        await ph.goto(base + 'index.html?signin=imad12');
-        await ph.waitForFunction(() => window.ProfilesUI && Keyboard.isOpen && Keyboard.isOpen(), null, { timeout: 15000 }).catch(() => {});
-        check(await ph.evaluate(() => document.getElementById('namer-text').textContent) === 'imad12', 'the "Use on phone" link opens Sign in with the username filled in');
-        await okKey(ph);
-        await typeIn(ph, 'wrong11');
-        await ph.waitForFunction(() => /Wrong username or password/.test(document.getElementById('toast').textContent), null, { timeout: 5000 }).catch(() => {});
-        check(/Wrong username or password/.test(await toast(ph)), 'a wrong password is refused on the phone');
-        await typeIn(ph, 'Secret#1');
-        await signedIn(ph);
-        check(await ph.evaluate(() => Profiles.current().user === 'imad12' && Store.get('game_snake_lvl') === 5), 'on the phone the profile comes with its progress (level 5)');
-        await ph.evaluate(() => Store.set('game_snake_lvl', 9));
-        await ph.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
-        check(db.players[uid].data.snake.lvl === '9', 'progress made on the phone goes to the account');
-        // the TV starts again: the newer copy comes back
-        await tv.reload();
-        await signedIn(tv);
-        check(await tv.evaluate(() => Store.get('game_snake_lvl')) === 9 && db.authLog.includes('refresh'), 'the TV picks up the phone\'s progress at the next start (token refreshed)');
-        // a copy written by an older build (one "blob" string) still comes back, and the next upload moves it to data
-        db.players[uid] = { user: 'imad12', name: 'imad12', color: '#4cd97b', size: 0, at: Date.now() + 60000, from: 'old build',
-            blob: JSON.stringify({ 'game_snake_lvl': '11', 'game_app-real-soccer-6_data': '{"goals":3}', theme: '"win11"' }) };
-        await tv.reload();
-        await signedIn(tv);
-        check(await tv.evaluate(() => Store.get('game_snake_lvl') === 11 && Store.get('game_app-real-soccer-6_data').goals === 3), 'an old single-blob copy is still read (no save lost)');
-        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
-        await tv.waitForFunction(() => true); await tv.waitForTimeout(300);
-        check(db.players[uid].data.snake.lvl === '11' && db.players[uid].data['app-real-soccer-6'].data === '{"goals":3}' && db.players[uid].settings.theme === '"win11"' && !('blob' in db.players[uid]),
-            'the next upload writes it as data.<game>.<key> + settings and removes the old blob');
-        // a copy with both shapes (old blob left next to data): merged, nothing lost, then the blob goes
-        db.players[uid].blob = JSON.stringify({ 'game_hopper_best': '[7]', 'game_snake_lvl': '1' });
-        await tv.evaluate(() => Store.remove('game_hopper_best'));
-        const merged = await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
-        await tv.waitForTimeout(300);
-        check(await tv.evaluate(() => Store.get('game_snake_lvl') === 11 && JSON.stringify(Store.get('game_hopper_best')) === '[7]') && merged === true,
-            'old blob keys this device lacks are merged in (hopper), the newer value wins (snake 11)');
-        check(!('blob' in db.players[uid]) && db.players[uid].data.hopper.best === '[7]' && db.players[uid].data.snake.lvl === '11', 'then the doc is written in the new shape without the blob');
-        // a newer copy that lacks a key never wipes this device's progress
-        await tv.evaluate(() => Store.set('game_merge_best', 4096));
-        db.players[uid] = Object.assign({}, db.players[uid], { at: Date.now() + 120000, data: { snake: { lvl: '13' } } });
-        const pr = await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
-        const kept = await tv.evaluate(() => [Store.get('game_snake_lvl'), Store.get('game_merge_best'), JSON.stringify(Store.get('game_hopper_best'))].join());
-        check(kept === '13,4096,[7]', 'a newer copy (another device) wins over an older local change, updates what it has and keeps what it lacks (' + kept + ')');
-        // rules not published again yet: the upload falls back to the old shape instead of failing
-        db.oldPlayerRules = true;
-        await tv.evaluate(() => Store.set('game_snake_lvl', 12));
-        const old = await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
-        check(old === null && !db.players[uid].data && JSON.parse(db.players[uid].blob).game_snake_lvl === '12', 'with the old rules the copy is saved in the old shape');
-        db.oldPlayerRules = false;
-        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
-        check(db.players[uid].data.snake.lvl === '12' && !('blob' in db.players[uid]), 'and in the new shape (old blob removed) once the rules are published');
-        // back from a game: only that game goes up (another game's newer saves in the cloud stay as they are)
-        db.players[uid].data.hopper = { best: '[99]' };                   // played on the phone meanwhile
-        db.masks = [];
-        await tv.evaluate(() => Store.set('game_snake_lvl', 20));
-        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
-        const m1 = (db.masks.pop() || { mask: [] }).mask;
-        check(db.players[uid].data.snake.lvl === '20' && db.players[uid].data.hopper.best === '[99]' && m1.filter((f) => /^data\./.test(f)).join() === 'data.`snake`',
-            'an upload writes only the game that changed (data.`snake`); hopper\'s newer cloud save is kept: ' + m1.join(' '));
-        await tv.evaluate(() => Store.set('game_app-real-soccer-6_data', { goals: 5 }));
-        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
-        check(db.players[uid].data['app-real-soccer-6'].data === '{"goals":5}' && db.players[uid].data.snake.lvl === '20', 'a store app id with dashes is written as its own field');
-        // a newer cloud copy at the start: other games come from it, a game changed here after it stays
-        db.players[uid].at = Date.now(); db.players[uid].data.snake = { lvl: '30' }; db.players[uid].data.merge = { best: '1' };
-        await tv.waitForTimeout(20);
-        await tv.evaluate(() => Store.set('game_merge_best', 5000));
-        await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
-        const both = await tv.evaluate(() => [Store.get('game_snake_lvl'), Store.get('game_merge_best')].join());
-        check(both === '30,5000', 'a newer cloud copy brings the other games, the game changed here after it is kept (' + both + ')');
-        const prules = fs.readFileSync(path.join(ROOT, 'firebase/firestore.rules'), 'utf8');
-        check(/d\.data is map/.test(prules) && /shortText\(d\.blob, 20\)/.test(prules), 'the rules want data as a map and refuse a whole-profile blob');
-
-        // "Ask for the password": the start shows the password screen first
-        await tv.evaluate(() => { Profiles.setAsk('p1', true); sessionStorage.clear(); });
-        await tv.reload();
-        await tv.waitForFunction(() => window.ProfilesUI && Keyboard.isOpen(), null, { timeout: 15000 }).catch(() => {});
-        check(await tv.evaluate(() => Keyboard.isOpen() && /Password/.test(document.getElementById('namer-title').textContent) && !document.getElementById('profiles').hidden), 'with "Ask for the password" on, My PC starts on the password screen');
-        await tv.keyboard.press('Escape');
-        check(await tv.evaluate(() => !Keyboard.isOpen() && !document.getElementById('profiles').hidden && document.getElementById('profile-rename').hidden), 'Back shows the profiles (nothing else) while locked');
-        await tv.focus('#profiles-close'); await tv.keyboard.press('Enter');
-        check(await tv.evaluate(() => Keyboard.isOpen()), 'closing the profiles asks for the password again');
-        db.down = true;                                      // offline: the check code on the TV is enough
-        await typeIn(tv, 'nope123');
-        await tv.waitForFunction(() => /Wrong password/.test(document.getElementById('toast').textContent) && Keyboard.isOpen(), null, { timeout: 5000 }).catch(() => {});
-        check(await tv.evaluate(() => Keyboard.isOpen()), 'a wrong password keeps the screen');
-        await typeIn(tv, 'Secret#1');
-        check(await tv.evaluate(() => !Keyboard.isOpen() && document.getElementById('profiles').hidden), 'the right password opens the desktop, also offline');
-        db.down = false;
-
-        // change the password on the TV: the phone has to sign in again
-        const changed = await tv.evaluate(() => new Promise((res) => Accounts.changePassword('p1', 'Secret#1', 'Newpass9', res)));
-        check(changed === null && db.auth['imad12@players.mypc.app'].pw === 'Newpass9', 'the password can be changed');
-        await ph.reload();
-        await signedIn(ph);
-        check(await ph.evaluate(() => !Accounts.signedIn(Store.profile())), 'the phone is signed out after a password change somewhere else');
-        const again = await ph.evaluate(() => new Promise((res) => Accounts.check(Store.profile(), 'Newpass9', (ok) => res(ok && Accounts.signedIn(Store.profile())))));
-        check(again, 'the new password signs it in again');
-        check(tv.errors.length === 0 && ph.errors.length === 0, 'no page errors ' + tv.errors.concat(ph.errors).join('; '));
-        await tv.context().close(); await ph.context().close();
-    }
+    await accountTests(browser, base);
 
     console.log('37. app bridges: MyPC.net (web requests), MyPC.ai (Gemini, NVIDIA / OpenAI-compatible), MyPC.mic, permissions; update screen on a phone');
     {
@@ -10217,6 +10071,224 @@ async function auditTests(browser, base) {
 
 // 64. Quit saves first (imad 2026-12-03, build 213: "I played a game and it did not save when I pressed Quit in My PC's menu").
 // MYPC_ONLY=quitsave.
+// ---- 36. player accounts (MYPC_ONLY=accounts)
+async function accountTests(browser, base) {
+    console.log('36. player accounts: unique username + password, per-profile cloud copy, phone sign-in, password lock');
+    {
+        const db = {};
+        const tv = await newPage(browser, base, db);
+        await routeHosted(tv, { offline: true });
+        await tv.goto(base + 'index.html');
+        await tv.waitForSelector('#desk-icons .dicon');
+        check(await tv.evaluate(() => Accounts._sha256('abc')) === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad', 'SHA-256 of "abc" is the standard value');
+        const okKey = (pg) => pg.evaluate(() => [...document.querySelectorAll('#namer-keys button')].pop().click());
+        const typeIn = async (pg, txt) => { await pg.waitForFunction(() => window.ProfilesUI && Keyboard.isOpen()); await pg.keyboard.type(txt); await okKey(pg); };
+        const toast = (pg) => pg.evaluate(() => document.getElementById('toast').hidden ? '' : document.getElementById('toast').textContent);
+        // a local profile becomes an account (Settings > Accounts)
+        await tv.evaluate(() => { Store.set('game_snake_lvl', 5); Win.open('settings'); });
+        await tv.evaluate(() => document.querySelector('[data-page="accounts"]').click());
+        const makeRow = await tv.evaluate(() => { const b = [...document.querySelectorAll('.set-row')].find((x) => /Create an account/.test(x.textContent)); if (b) b.click(); return !!b; });
+        check(makeRow, 'Settings > Accounts offers "Create an account for this profile" on a local profile');
+        await typeIn(tv, 'Imad12');
+        check(await tv.evaluate(() => document.getElementById('namer-title').textContent) === 'Password', 'the username is lower case and the password comes next');
+        await typeIn(tv, 'short');
+        check(/at least 6/.test(await toast(tv)), 'a password under 6 characters is refused: ' + await toast(tv));
+        await typeIn(tv, 'Secret#1'); await typeIn(tv, 'Secret#2');
+        check(/not the same/.test(await toast(tv)), 'two different passwords are refused');
+        await typeIn(tv, 'Secret#1'); await typeIn(tv, 'Secret#1');
+        await tv.waitForFunction(() => !!Profiles.current().user, null, { timeout: 5000 }).catch(() => {});
+        const uid = db.auth['imad12@players.mypc.app'] && db.auth['imad12@players.mypc.app'].uid;
+        await tv.waitForFunction(() => true);
+        await tv.waitForTimeout(300);
+        check(!!uid && await tv.evaluate(() => Profiles.current().id === 'p1' && Profiles.current().user === 'imad12'), 'the account imad12 is created in Firebase Authentication and linked to this profile');
+        check(!!db.players[uid] && db.players[uid].data.snake.lvl === '5' && db.players[uid].user === 'imad12', 'the profile\'s saves are in players/<uid> (data.<game>.<key>)');
+        check(typeof db.players[uid].settings === 'object' && !Object.keys(db.players[uid].settings).some((k) => /^game_/.test(k)) && !('blob' in db.players[uid]),
+            'other keys are in settings; no old blob field');
+        check(db.playerAuth.every((t) => t.indexOf('id-' + uid) === 0), 'players/<uid> is only reached with that account\'s token');
+        const ls = await tv.evaluate(() => Object.keys(localStorage).map((k) => k + '=' + localStorage.getItem(k)).join('\n'));
+        check(ls.indexOf('Secret#1') < 0 && JSON.stringify(db.players[uid]).indexOf('Secret#1') < 0, 'the password is stored nowhere in plain text');
+        check(await tv.evaluate(() => !Object.keys(Backup.snapshot()).some((k) => /acct/.test(k)) && Backup.snapshot().arc_profiles.indexOf('imad12') > 0), 'the TV backup has the username but not the account\'s token or check code');
+        check(await tv.evaluate(() => /Account imad12/.test(document.querySelector('.set-card').textContent) && !!document.querySelector('.set-qr svg')), 'Settings shows the account and a "Use on your phone" QR code');
+        await tv.evaluate(() => Win.close());
+        // the same username can't be taken twice
+        await tv.evaluate(() => ProfilesUI.open());
+        await tv.focus('#profile-new'); await tv.keyboard.press('Enter');
+        await typeIn(tv, 'imad12'); await typeIn(tv, 'other99'); await typeIn(tv, 'other99');
+        await tv.waitForFunction(() => /already exists/.test(document.getElementById('toast').textContent), null, { timeout: 5000 }).catch(() => {});
+        check(/Username already exists/.test(await toast(tv)) && await tv.evaluate(() => Keyboard.isOpen() && document.getElementById('namer-text').textContent === 'imad12'), 'a taken username shows "Username already exists" and asks for another one');
+        await tv.evaluate(() => Keyboard.close());
+        await tv.evaluate(() => ProfilesUI.close());
+        check(await tv.evaluate(() => Profiles.list().length) === 1, 'no profile is added for a taken username');
+
+        // a phone signs in to the same account and continues
+        const ph = await newPage(browser, base, db, { phone: true });
+        await routeHosted(ph, { offline: true });
+        await ph.goto(base + 'index.html?signin=imad12');
+        await ph.waitForFunction(() => window.ProfilesUI && Keyboard.isOpen && Keyboard.isOpen(), null, { timeout: 15000 }).catch(() => {});
+        check(await ph.evaluate(() => document.getElementById('namer-text').textContent) === 'imad12', 'the "Use on phone" link opens Sign in with the username filled in');
+        await okKey(ph);
+        await typeIn(ph, 'wrong11');
+        await ph.waitForFunction(() => /Wrong username or password/.test(document.getElementById('toast').textContent), null, { timeout: 5000 }).catch(() => {});
+        check(/Wrong username or password/.test(await toast(ph)), 'a wrong password is refused on the phone');
+        await typeIn(ph, 'Secret#1');
+        await signedIn(ph);
+        check(await ph.evaluate(() => Profiles.current().user === 'imad12' && Store.get('game_snake_lvl') === 5), 'on the phone the profile comes with its progress (level 5)');
+        await ph.evaluate(() => Store.set('game_snake_lvl', 9));
+        await ph.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        check(db.players[uid].data.snake.lvl === '9', 'progress made on the phone goes to the account');
+        // the TV starts again: the newer copy comes back
+        await tv.reload();
+        await signedIn(tv);
+        check(await tv.evaluate(() => Store.get('game_snake_lvl')) === 9 && db.authLog.includes('refresh'), 'the TV picks up the phone\'s progress at the next start (token refreshed)');
+        // a copy written by an older build (one "blob" string) still comes back, and the next upload moves it to data
+        db.players[uid] = { user: 'imad12', name: 'imad12', color: '#4cd97b', size: 0, at: Date.now() + 60000, from: 'old build',
+            blob: JSON.stringify({ 'game_snake_lvl': '11', 'game_app-real-soccer-6_data': '{"goals":3}', theme: '"win11"' }) };
+        await tv.reload();
+        await signedIn(tv);
+        check(await tv.evaluate(() => Store.get('game_snake_lvl') === 11 && Store.get('game_app-real-soccer-6_data').goals === 3), 'an old single-blob copy is still read (no save lost)');
+        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        await tv.waitForFunction(() => true); await tv.waitForTimeout(300);
+        check(db.players[uid].data.snake.lvl === '11' && db.players[uid].data['app-real-soccer-6'].data === '{"goals":3}' && db.players[uid].settings.theme === '"win11"' && !('blob' in db.players[uid]),
+            'the next upload writes it as data.<game>.<key> + settings and removes the old blob');
+        // a copy with both shapes (old blob left next to data): merged, nothing lost, then the blob goes
+        db.players[uid].blob = JSON.stringify({ 'game_hopper_best': '[7]', 'game_snake_lvl': '1' });
+        await tv.evaluate(() => Store.remove('game_hopper_best'));
+        const merged = await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
+        await tv.waitForTimeout(300);
+        check(await tv.evaluate(() => Store.get('game_snake_lvl') === 11 && JSON.stringify(Store.get('game_hopper_best')) === '[7]') && merged === true,
+            'old blob keys this device lacks are merged in (hopper), the newer value wins (snake 11)');
+        check(!('blob' in db.players[uid]) && db.players[uid].data.hopper.best === '[7]' && db.players[uid].data.snake.lvl === '11', 'then the doc is written in the new shape without the blob');
+        // a newer copy that lacks a key never wipes this device's progress
+        await tv.evaluate(() => Store.set('game_merge_best', 4096));
+        db.players[uid] = Object.assign({}, db.players[uid], { at: Date.now() + 120000, data: { snake: { lvl: '13' } } });
+        const pr = await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
+        const kept = await tv.evaluate(() => [Store.get('game_snake_lvl'), Store.get('game_merge_best'), JSON.stringify(Store.get('game_hopper_best'))].join());
+        check(kept === '13,4096,[7]', 'a newer copy (another device) wins over an older local change, updates what it has and keeps what it lacks (' + kept + ')');
+        // rules not published again yet: the upload falls back to the old shape instead of failing
+        db.oldPlayerRules = true;
+        await tv.evaluate(() => Store.set('game_snake_lvl', 12));
+        const old = await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        check(old === null && !db.players[uid].data && JSON.parse(db.players[uid].blob).game_snake_lvl === '12', 'with the old rules the copy is saved in the old shape');
+        db.oldPlayerRules = false;
+        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        check(db.players[uid].data.snake.lvl === '12' && !('blob' in db.players[uid]), 'and in the new shape (old blob removed) once the rules are published');
+        // back from a game: only that game goes up (another game's newer saves in the cloud stay as they are)
+        db.players[uid].data.hopper = { best: '[99]' };                   // played on the phone meanwhile
+        db.masks = [];
+        await tv.evaluate(() => Store.set('game_snake_lvl', 20));
+        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        const m1 = (db.masks.pop() || { mask: [] }).mask;
+        check(db.players[uid].data.snake.lvl === '20' && db.players[uid].data.hopper.best === '[99]' && m1.filter((f) => /^data\./.test(f)).join() === 'data.`snake`',
+            'an upload writes only the game that changed (data.`snake`); hopper\'s newer cloud save is kept: ' + m1.join(' '));
+        await tv.evaluate(() => Store.set('game_app-real-soccer-6_data', { goals: 5 }));
+        await tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        check(db.players[uid].data['app-real-soccer-6'].data === '{"goals":5}' && db.players[uid].data.snake.lvl === '20', 'a store app id with dashes is written as its own field');
+        // ---- which copy wins (owner report 2026-12-07, build 215: "it used my PC's progress instead of the newest, my data was lost")
+        // another device (with this build) writes a game: data + settings._pt, later than anything before
+        const other = (games, sets) => {
+            const d = db.players[uid], at = Math.max(d.at, (d.settings._pt || {}).at || 0) + 5000;
+            const pt = d.settings._pt && d.settings._pt.at === d.at ? d.settings._pt : { base: d.at, g: {}, s: {} };
+            for (const g in games) { d.data[g] = games[g]; pt.g = pt.g || {}; pt.g[g] = at; }
+            for (const k in (sets || {})) { d.settings[k] = sets[k]; pt.s = pt.s || {}; pt.s[k] = at; }
+            pt.at = at; d.at = at; d.settings._pt = pt; d.from = 'TV';
+            delete db._t['players/' + uid];
+        };
+        const up = () => tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
+        // the PC case: the TV played snake (level 40) after this device's last copy; this device still has level 20 and its game
+        // writes it again (as a game does when it starts): the online copy wins, this device's is kept
+        other({ snake: { lvl: '40' } });
+        await tv.evaluate(() => { Store.set('game_snake_lvl', 20); Store.set('game_snake_seen', 1); });
+        const pcCase = await up();
+        const pcLocal = await tv.evaluate(() => [Store.get('game_snake_lvl'), Accounts.copies(Store.profile()).length, Accounts.copies(Store.profile())[0].game].join());
+        check(pcCase === null && db.players[uid].data.snake.lvl === '40' && pcLocal === '40,1,snake',
+            'a game changed here whose online copy changed since (another device played it) never goes up: the online copy (40) wins over the later local write (20), which is kept (' + pcLocal + ', cloud ' + db.players[uid].data.snake.lvl + ')');
+        check(await tv.evaluate(() => /online progress is newer/.test(document.getElementById('toast').textContent)), 'a card says the newer online progress was loaded');
+        // two devices, two different games: both stay (only the part changed online loses)
+        other({ hopper: { best: '[50]' } });
+        await tv.evaluate(() => Store.set('game_snake_lvl', 41));
+        await up();
+        const twoLocal = await tv.evaluate(() => [Store.get('game_snake_lvl'), JSON.stringify(Store.get('game_hopper_best')), Accounts.copies(Store.profile()).length].join());
+        check(db.players[uid].data.snake.lvl === '41' && db.players[uid].data.hopper.best === '[50]' && twoLocal === '41,[50],1',
+            'progress made here on a game nobody else changed goes up; the other device\'s game comes here (' + twoLocal + ')');
+        check(db.players[uid].settings._pt.g.snake === db.players[uid].at && db.players[uid].settings._pt.at === db.players[uid].at, 'the cloud copy keeps the time of each game (settings._pt)');
+        // offline progress (nobody played meanwhile) goes up when the network is back
+        db.down = true;
+        await tv.evaluate(() => Store.set('game_snake_lvl', 42));
+        check(await up() === 'offline', 'offline: nothing goes up yet');
+        db.down = false;
+        check(await up() === null && db.players[uid].data.snake.lvl === '42', 'back online, progress made offline goes up (nobody played that game meanwhile)');
+        // offline progress while another device played the same game: the online copy wins, this device's is kept
+        db.down = true;
+        await tv.evaluate(() => Store.set('game_snake_lvl', 43));
+        await up();
+        db.down = false;
+        other({ snake: { lvl: '60' } });
+        await up();
+        check(db.players[uid].data.snake.lvl === '60' && await tv.evaluate(() => Store.get('game_snake_lvl')) === 60, 'offline progress on a game another device played meanwhile: the online copy wins');
+        // a device's clock behind: its write is still later than the copy it follows
+        const before = db.players[uid].at;
+        await tv.evaluate(() => { window.__now = Date.now; Date.now = () => window.__now() - 3600 * 1000; Store.set('game_merge_best', 7000); });
+        await up();
+        await tv.evaluate(() => { Date.now = window.__now; });
+        check(db.players[uid].at > before && db.players[uid].data.merge.best === '7000', 'a device whose clock is behind still writes a later time than the copy it follows');
+        // the game page reads the online copy before the game opens (the desktop may have read it hours ago)
+        other({ snake: { lvl: '77' } });
+        await tv.goto(base + 'index.html?play=snake');
+        await tv.waitForFunction(() => window.GameHost && GameHost.isLoading && (GameHost.isLoading() || document.querySelector('.game-frame')), null, { timeout: 15000 }).catch(() => {});
+        check(await tv.evaluate(() => Store.get('game_snake_lvl')) === 77, 'opening a game reads the online copy first: the game gets the newest save (77)');
+        await tv.goto(base + 'index.html?from=snake');
+        await tv.waitForSelector('#desk-icons .dicon');
+        // an older build writes without _pt: compared by the whole copy's time, the online copy still wins
+        db.players[uid].at += 5000; db.players[uid].data.snake = { lvl: '30' }; db.players[uid].data.merge = { best: '1' }; delete db._t['players/' + uid];
+        await tv.evaluate(() => Store.set('game_merge_best', 5000));
+        await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
+        const both = await tv.evaluate(() => [Store.get('game_snake_lvl'), Store.get('game_merge_best')].join());
+        check(both === '30,1' && db.players[uid].data.merge.best === '1', 'a copy written by an older build (no _pt) that is newer: it wins over a game changed here after it (' + both + ')');
+        // Control Panel > Accounts > Earlier copies: put this device's version back (it goes to the account)
+        await tv.evaluate(() => { Win.open('settings', 'accounts'); });
+        const cpRow = await tv.evaluate(() => { const b = [...document.querySelectorAll('.set-row')].find((x) => /Earlier copies/.test(x.textContent)); if (b) b.click(); return b ? b.textContent : ''; });
+        check(/Earlier copies/.test(cpRow), 'Control Panel > Accounts lists the earlier copies: ' + cpRow.slice(0, 120));
+        const rows = await tv.evaluate(() => [...document.querySelectorAll('.set-main .set-row')].map((r) => r.textContent));
+        const mi = await tv.evaluate(() => Accounts.copies(Store.profile()).findIndex((c) => c.game === 'merge'));
+        check(mi >= 0 && rows.length >= 2, 'one row per copy (' + rows.length + ')');
+        await tv.evaluate((i) => Accounts.restore(Store.profile(), i), mi);
+        await up();
+        check(db.players[uid].data.merge.best === '5000' && await tv.evaluate(() => Store.get('game_merge_best')) === 5000, 'Restore puts this device\'s copy back, here and in the account');
+        check(await tv.evaluate(() => Accounts.copies(Store.profile()).some((c) => c.game === 'merge')), 'and the version it replaced is kept in its place');
+        await tv.evaluate(() => Win.close());
+        const prules = fs.readFileSync(path.join(ROOT, 'firebase/firestore.rules'), 'utf8');
+        check(/d\.data is map/.test(prules) && /shortText\(d\.blob, 20\)/.test(prules), 'the rules want data as a map and refuse a whole-profile blob');
+
+        // "Ask for the password": the start shows the password screen first
+        await tv.evaluate(() => { Profiles.setAsk('p1', true); sessionStorage.clear(); });
+        await tv.reload();
+        await tv.waitForFunction(() => window.ProfilesUI && Keyboard.isOpen(), null, { timeout: 15000 }).catch(() => {});
+        check(await tv.evaluate(() => Keyboard.isOpen() && /Password/.test(document.getElementById('namer-title').textContent) && !document.getElementById('profiles').hidden), 'with "Ask for the password" on, My PC starts on the password screen');
+        await tv.keyboard.press('Escape');
+        check(await tv.evaluate(() => !Keyboard.isOpen() && !document.getElementById('profiles').hidden && document.getElementById('profile-rename').hidden), 'Back shows the profiles (nothing else) while locked');
+        await tv.focus('#profiles-close'); await tv.keyboard.press('Enter');
+        check(await tv.evaluate(() => Keyboard.isOpen()), 'closing the profiles asks for the password again');
+        db.down = true;                                      // offline: the check code on the TV is enough
+        await typeIn(tv, 'nope123');
+        await tv.waitForFunction(() => /Wrong password/.test(document.getElementById('toast').textContent) && Keyboard.isOpen(), null, { timeout: 5000 }).catch(() => {});
+        check(await tv.evaluate(() => Keyboard.isOpen()), 'a wrong password keeps the screen');
+        await typeIn(tv, 'Secret#1');
+        check(await tv.evaluate(() => !Keyboard.isOpen() && document.getElementById('profiles').hidden), 'the right password opens the desktop, also offline');
+        db.down = false;
+
+        // change the password on the TV: the phone has to sign in again
+        const changed = await tv.evaluate(() => new Promise((res) => Accounts.changePassword('p1', 'Secret#1', 'Newpass9', res)));
+        check(changed === null && db.auth['imad12@players.mypc.app'].pw === 'Newpass9', 'the password can be changed');
+        await ph.reload();
+        await signedIn(ph);
+        check(await ph.evaluate(() => !Accounts.signedIn(Store.profile())), 'the phone is signed out after a password change somewhere else');
+        const again = await ph.evaluate(() => new Promise((res) => Accounts.check(Store.profile(), 'Newpass9', (ok) => res(ok && Accounts.signedIn(Store.profile())))));
+        check(again, 'the new password signs it in again');
+        check(tv.errors.length === 0 && ph.errors.length === 0, 'no page errors ' + tv.errors.concat(ph.errors).join('; '));
+        await tv.context().close(); await ph.context().close();
+    }
+}
+
 async function quitSaveTests(browser, base) {
     console.log('64. Quit in My PC\'s menu: the app saves first (onSave, its own pagehide / beforeunload, onDestroy), then closes');
     const APP = 'https://apps.example.test/qs/';

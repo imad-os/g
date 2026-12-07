@@ -55,6 +55,7 @@
         if (id === 'shortcuts') { scRows(out); return out; }
         if (sub === 'users' && id === 'accounts') { usersRows(out); return out; }
         if (sub === 'user' && id === 'accounts') { userRows(out); return out; }
+        if (sub === 'copies' && id === 'accounts') { copiesRows(out); return out; }
         if (sub === 'padmap' && id === 'gaming') { mapRows(out); return out; }
         if (sub === 'appsets' && id === 'gaming') { appSetsRows(out); return out; }
         if (sub === 'app' && id === 'apps') { appInfoRows(out); return out; }
@@ -513,10 +514,36 @@
                 ProfilesUI.askPassword(id, function () { App.toast(t('acctSignedIn')); Accounts.pull(id, 5000, function (changed) { if (changed) Welcome.switchUser(id, true); else again(); }); });
             } });
         }
+        // this device's versions of games that the newer online copy replaced (js/core/accounts.js reconcile)
+        var kept = Accounts.copies(id);
+        if (kept.length) out.push({ kind: 'action', label: t('syncCopies'), desc: t('syncCopiesDesc').replace('%n', kept.length), run: function () { sub = 'copies'; var f = renderMain(1); if (f) Focus.focus(f); } });
         out.push({ kind: 'toggle', label: t('askPw'), desc: t('askPwDesc'), get: function () { return Accounts.asks(id); }, set: function (v) { Profiles.setAsk(id, v); if (v) Accounts.unlock(id); } });
         out.push({ kind: 'action', label: t('changePw'), run: function () { ProfilesUI.changePassword(id, again); } });
         out.push({ kind: 'qr', url: Controllers.pairUrl().replace(/\?.*$/, '?signin=' + encodeURIComponent(p.user)), code: p.user,
             title: t('usePhone'), help: t('usePhoneHelp'), codeLabel: t('username') });
+    }
+
+    // Control Panel > Accounts > Earlier copies: OK = put that version back (it goes to the account too); the one it replaces is kept
+    function gameName(gid) {
+        var l = Desktop.games ? Desktop.games() : [];
+        for (var i = 0; i < l.length; i++) if (l[i].id === gid) return I18n.pick(l[i].manifest.title);
+        return gid.replace(/^app-/, '');
+    }
+    function copiesRows(out) {
+        var id = Profiles.current().id, l = Accounts.copies(id);
+        function again() { if (Win.current() === 'settings' && page === 'accounts' && sub === 'copies') { var f = renderMain(1); if (f) Focus.focus(f); } }
+        out.push({ kind: 'text', value: l.length ? t('syncCopiesHelp') : t('syncNoCopies') });
+        for (var i = 0; i < l.length; i++) {
+            (function (c, i) {
+                var name = c.game ? gameName(c.game) : c.part;
+                out.push({ kind: 'action', label: name, desc: t('syncKeptAt').replace('%s', whenText(c.at)) + ' · ' + sizeText(c.size), run: function () {
+                    App.confirm(t('syncRestoreQ').replace('%s', name), t('syncRestoreText'), function () {
+                        if (Accounts.restore(id, i)) App.toast(t('syncRestored').replace('%s', name));
+                        again();
+                    });
+                } });
+            })(l[i], i);
+        }
     }
 
     /* ---------- Google Drive (js/core/gdrive.js): ONE sign-in per profile, used by Music and by every app (MyPC.drive) ---------- */
