@@ -101,7 +101,7 @@ var GameHost = (function () {
             input: { isDown: Input.isDown, isDownDev: Input.isDownDev, poll: Input.poll, device: Input.device, lastDevice: Input.lastDevice },
             forwardKey: function (e, down) { Input.onKey(e, down); },
             announce: function (text) { A11y.announce(text); },
-            save: function (k, v) { return Store.set('game_' + id + '_' + k, v); },
+            save: function (k, v) { var r = Store.set('game_' + id + '_' + k, v); if (typeof SaveLog !== 'undefined') { try { SaveLog.add(id, 'save', k, JSON.stringify(v).length); } catch (e) {} } return r; },
             load: function (k, def) { return Store.get('game_' + id + '_' + k, def); },
             progress: function (p) { said.progress = +p || 0; setProgress(p); if (state === 'loading') kickLoad(); },
             loaded: onLoaded,
@@ -455,7 +455,7 @@ var GameHost = (function () {
                 send('quit', { wait: QUIT_MS - 300 });
                 t = setTimeout(end, said.sdk >= 29 ? QUIT_MS : QUIT_OLD_MS);
             },
-            flush: function () { send('flush'); },
+            flush: function (why) { send('flush', { why: why === 'pause' ? 'pause' : 'background' }); },
             destroy: function () { pushCtx.dead = true; br.destroy(); vid.destroy(); if (kbRid) { kbRid = 0; if (Keyboard.isOpen()) Keyboard.close(); } if (typeof TextIn !== 'undefined') TextIn.app(null, textSend); Input.onPadRaw(null); Input.offDevices(padsChanged); ble.destroy(); if (mp) { mp.destroy(); mp = null; } send('destroy'); window.removeEventListener('message', onMsg); AudioPrefs.offChange(volume); win = null; },
             menuItems: function () { return items; },
             onMenu: function (mid) { send('menu', { id: String(mid).slice(4) }); },
@@ -855,6 +855,19 @@ var GameHost = (function () {
         Focus.push($('pause'), first);
         AudioPrefs.chime();
         A11y.announce(I18n.t('paused'));
+        cloudSave();
+    }
+
+    // every pause of My PC's menu (owner request 2026-12-08: "upload the progress on every game pause"): the app saves now
+    // (onSave('pause'), API 30), then the player account's copy goes up (js/core/accounts.js flush: the newer online copy still wins)
+    var cloudTimer = 0;
+    function cloudSave() {
+        if (api && api.flush) { try { api.flush('pause'); } catch (e) {} }
+        clearTimeout(cloudTimer);
+        cloudTimer = setTimeout(function () {
+            var up = function () { if (typeof Accounts !== 'undefined' && Accounts.flush) Accounts.flush(Profiles.current().id, 0); };
+            if (typeof AppLs !== 'undefined') AppLs.flush(up); else up();
+        }, api && api.sdk ? 1500 : 200);
     }
 
     // the multiplayer screens pause the game like the pause menu does (without the menu); true when this call paused it

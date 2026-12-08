@@ -285,7 +285,16 @@ var App = (function () {
     }
     // absolute URL of this page (relative URLs would follow the hosted copy's <base href>)
     function page(query) { return location.href.split(/[?#]/)[0] + query; }
-    function goHome(id) { Playtime.stop(); location.replace(page(id ? '?from=' + encodeURIComponent(id) : '')); }
+    function goHome(id) {
+        Playtime.stop();
+        var go = function () { location.replace(page(id ? '?from=' + encodeURIComponent(id) : '')); };
+        // a player account: the game's progress goes up before the page changes (owner request 2026-12-08: "upload on game exit"),
+        // at most 6 s; offline or slow, the desktop uploads it later (Accounts.start)
+        var pid = Profiles.current().id, card = 0;
+        if (!Accounts.signedIn(pid)) return go();
+        card = setTimeout(function () { Notify.show({ id: 'acct-up', kind: 'info', silent: true, title: I18n.t('syncUpTitle'), text: I18n.t('syncUpText'), timeout: 0 }); }, 700);
+        Accounts.flush(pid, 6000, function () { clearTimeout(card); go(); });
+    }
 
     function play(g) {
         if (benchCancel) { benchCancel(); benchCancel = null; }
@@ -310,6 +319,7 @@ var App = (function () {
             AppBoot.ready();
             if (!g) return goHome(id);                 // uninstalled or unknown: back to the desktop
             Store.set('last_game', g.id);
+            Accounts.seen(Profiles.current().id, g.id);     // its badge "new progress from another device" goes: it is played here now
             Input.releasePlayKeys();                   // Play / Pause goes to the TV while a game runs (its Game Bar); an app asking for media keys takes it back
             GameHost.launch(g, goHome);
             Playtime.start(g.id, I18n.pick(g.manifest.title));     // the Playtime widget

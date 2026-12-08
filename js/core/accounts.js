@@ -180,9 +180,13 @@ var Accounts = (function () {
     function apply(pid, data, skip) {
         var keys = keysOf(data);
         if (!keys) return false;
-        var pre = prefix(pid);
+        var pre = prefix(pid), changed = {}, m;
         try {
-            for (var key in keys) if (okKey(key, keys[key]) && !(skip && inParts(skip, key))) localStorage.setItem(pre + key, keys[key]);
+            for (var key in keys) if (okKey(key, keys[key]) && !(skip && inParts(skip, key))) {
+                if ((m = GAME_KEY.exec(key)) && localStorage.getItem(pre + key) !== keys[key]) changed[m[1]] = 1;
+                localStorage.setItem(pre + key, keys[key]);
+            }
+            markNew(pid, changed);
             localStorage.setItem('arc_dev_backup_dirty', '1');          // the TV backup copies it later
         } catch (e2) {}
         Profiles.setMeta(pid, data);
@@ -495,7 +499,7 @@ var Accounts = (function () {
         timer = setTimeout(function () {
             if (busy) return schedule(pid, 5000);
             busy = true;
-            upload(pid, function () { busy = false; });
+            runSync(pid, function () { busy = false; });
         }, delay === undefined ? DEBOUNCE : delay);
     }
 
@@ -514,6 +518,7 @@ var Accounts = (function () {
         var d = dirtyMap()[pid] || 0, now = Date.now();
         if (now - d > 2000) setDirty(pid, now);
         if (pid === Store.profile()) schedule(pid);
+        if (w && w.g) stateChanged();
     });
 
     var RECHECK = 2 * 60 * 1000;
@@ -526,7 +531,73 @@ var Accounts = (function () {
             var p = Store.profile();
             if (document.hidden || !signedIn(p) || busy || Date.now() - lastSync < RECHECK) return;
             busy = true;
-            sync(p, function () { busy = false; });
+            runSync(p, function () { busy = false; });
+        });
+    }
+
+    /* ---------------- every device, the newest progress (owner request 2026-12-08, build 216) ----------------
+     * imad: "true multi device cloud saving: play on the TV, go on on the phone, then the PC, always where I was; upload on every pause
+     * and on exit; on open the newest copy first (this device's when it is the newest: uploaded and used); a badge on the icons".
+     * flush(pid, timeout, cb): upload what changed here now (the cloud copy is read first, sync above: the newer online copy still wins);
+     * game-host.js calls it at every pause of My PC's menu, main.js before leaving a game's page. One sync at a time (runSync).
+     * Icons (desktop.js): gameStates(pid) = { <game id>: 'synced' | 'pending' | 'syncing' | 'new' } for the games with saves on this
+     * profile; 'new' = progress that came from another device and was not opened here yet (arc_dev_acct_new, cleared by seen()). */
+    var NEWK = 'arc_dev_acct_new', stateHooks = [], syncing = {}, waiters = null, stateTimer = 0;
+    function newMap() { var m = Store.rawGet(NEWK); return m && typeof m === 'object' ? m : {}; }
+    function saveNew(m) { try { localStorage.setItem(NEWK, JSON.stringify(m)); } catch (e) {} }
+    function markNew(pid, games) {
+        var m = newMap(), n = m[pid] || {}, any = false, now = Date.now();
+        for (var g in games) { n[g] = now; any = true; }
+        if (!any) return;
+        m[pid] = n; saveNew(m); stateChanged();
+    }
+    function seen(pid, g) {
+        var m = newMap(), n = m[pid];
+        if (!n || !n[g]) return;
+        delete n[g];
+        if (Object.keys(n).length) m[pid] = n; else delete m[pid];
+        saveNew(m); stateChanged();
+    }
+    function stateChanged() {
+        clearTimeout(stateTimer);
+        stateTimer = setTimeout(function () { for (var i = 0; i < stateHooks.length; i++) try { stateHooks[i](); } catch (e) {} }, 60);
+    }
+    function gameStates(pid) {
+        var out = {};
+        if (!signedIn(pid)) return out;
+        var pre = prefix(pid), parts = getParts(pid), n = newMap()[pid] || {}, m, k;
+        try {
+            for (var i = 0; i < localStorage.length; i++) {
+                k = localStorage.key(i);
+                if (k && k.indexOf(pre) === 0 && (m = GAME_KEY.exec(k.slice(pre.length))) && !RESERVED.test(m[2])) out[m[1]] = 'synced';
+            }
+        } catch (e) {}
+        for (k in n) out[k] = 'new';
+        for (k in parts.g) out[k] = syncing[pid] ? 'syncing' : 'pending';
+        return out;
+    }
+    // one sync at a time; a call meanwhile waits for it (and its callback says how that one ended)
+    function runSync(pid, cb) {
+        if (waiters) { waiters.push(cb); return; }
+        waiters = [cb];
+        syncing[pid] = 1; stateChanged();
+        sync(pid, function (err) {
+            var w = waiters; waiters = null;
+            delete syncing[pid]; stateChanged();
+            for (var i = 0; i < w.length; i++) try { w[i](err || null); } catch (e) {}
+        });
+    }
+    function pending(pid) { var p = getParts(pid); return !!(dirtyMap()[pid] || Object.keys(p.g).length || Object.keys(p.s).length); }
+    // cb(ok): true = nothing of this device waits for the cloud any more; past timeout cb(false) and the upload goes on
+    function flush(pid, timeout, cb) {
+        cb = cb || function () {};
+        if (!signedIn(pid)) return cb(false);
+        if (!pending(pid)) return cb(true);
+        var done = false, tm = timeout ? setTimeout(function () { end(false); }, timeout) : 0;
+        function end(v) { if (done) return; done = true; clearTimeout(tm); cb(v); }
+        runSync(pid, function (err) {
+            if (!err && pending(pid)) return runSync(pid, function (e2) { end(!e2 && !pending(pid)); });       // changed while it uploaded
+            end(!err && !pending(pid));
         });
     }
 
@@ -618,7 +689,7 @@ var Accounts = (function () {
 
     return {
         signUp: signUp, signIn: signIn, check: check, changePassword: changePassword, forget: forget,
-        pull: pull, upload: upload, sync: sync, start: start, copies: copies, restore: restore, dropCopy: dropCopy,
+        pull: pull, upload: upload, sync: sync, flush: flush, gameStates: gameStates, seen: seen, onState: function (fn) { stateHooks.push(fn); }, start: start, copies: copies, restore: restore, dropCopy: dropCopy,
         onReplaced: function (fn) { prevHooks.push(fn); }, isAccount: isAccount, signedIn: signedIn, asks: asks,
         unlocked: unlocked, unlock: unlock, validName: validName, clean: clean,
         token: token, uid: function (pid) { var s = sec(pid); return s && s.uid && s.rt ? s.uid : ''; }, _sha256: sha256, _secrets: all

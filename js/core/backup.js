@@ -65,7 +65,13 @@ var Device = (function () {
         return navigator.platform ? 'Browser ' + String(navigator.platform).slice(0, 30) : 'Browser';
     }
 
-    return { id: function () { return id; }, source: function () { return s.src; }, places: function () { return places.slice(); }, model: model };
+    // what this device is, for "saved on" lines (save history, the account's last save): 'tv' | 'phone' | 'pc'
+    function kind() {
+        if (window.tizen || /Tizen|SMART-TV/i.test(navigator.userAgent)) return 'tv';
+        if (window.MyPCNative || (window.PWA && PWA.phone && PWA.phone()) || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return 'phone';
+        return 'pc';
+    }
+    return { id: function () { return id; }, source: function () { return s.src; }, places: function () { return places.slice(); }, model: model, kind: kind };
 })();
 
 var Backup = (function () {
