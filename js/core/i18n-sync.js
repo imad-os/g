@@ -12,7 +12,20 @@
             "syncKeptAt": "Kept %s",
             "syncRestoreQ": "Put back this copy of %s?",
             "syncRestoreText": "It replaces the current progress on every device. The current progress is kept here in case you want it back.",
-            "syncRestored": "%s: the earlier copy is back."
+            "syncRestored": "%s: the earlier copy is back.",
+            "syncUpTitle": "Saving your progress online",
+            "syncUpText": "One moment: your progress goes to your account so you can go on from any device.",
+            "cbSynced": "Progress saved online",
+            "cbPending": "Progress not uploaded yet",
+            "cbSyncing": "Uploading progress",
+            "cbNew": "New progress from another device",
+            "cbLocal": "Saved on this device only (no player account)",
+            "cbFrom": "last saved on %s",
+            "devTv": "TV",
+            "devPhone": "Phone",
+            "devPc": "PC",
+            "devHere": "this device",
+            "iaCloud": "Online progress"
         },
         "fr": {
             "syncNewerTitle": "Votre progression en ligne est plus récente",
@@ -24,7 +37,20 @@
             "syncKeptAt": "Gardée le %s",
             "syncRestoreQ": "Remettre cette copie de %s ?",
             "syncRestoreText": "Elle remplace la progression actuelle sur tous les appareils. La progression actuelle est gardée ici au cas où vous la voudriez.",
-            "syncRestored": "%s : la copie précédente est remise."
+            "syncRestored": "%s : la copie précédente est remise.",
+            "syncUpTitle": "Enregistrement de votre progression en ligne",
+            "syncUpText": "Un instant : votre progression part sur votre compte pour continuer sur n'importe quel appareil.",
+            "cbSynced": "Progression enregistrée en ligne",
+            "cbPending": "Progression pas encore envoyée",
+            "cbSyncing": "Envoi de la progression",
+            "cbNew": "Nouvelle progression d'un autre appareil",
+            "cbLocal": "Enregistrée sur cet appareil seulement (pas de compte joueur)",
+            "cbFrom": "dernier enregistrement sur %s",
+            "devTv": "TV",
+            "devPhone": "Téléphone",
+            "devPc": "PC",
+            "devHere": "cet appareil",
+            "iaCloud": "Progression en ligne"
         },
         "es": {
             "syncNewerTitle": "Tu progreso en línea es más reciente",
@@ -36,7 +62,20 @@
             "syncKeptAt": "Guardada el %s",
             "syncRestoreQ": "¿Recuperar esta copia de %s?",
             "syncRestoreText": "Reemplaza el progreso actual en todos los dispositivos. El progreso actual se guarda aquí por si lo quieres recuperar.",
-            "syncRestored": "%s: la copia anterior está de vuelta."
+            "syncRestored": "%s: la copia anterior está de vuelta.",
+            "syncUpTitle": "Guardando tu progreso en línea",
+            "syncUpText": "Un momento: tu progreso va a tu cuenta para seguir en cualquier dispositivo.",
+            "cbSynced": "Progreso guardado en línea",
+            "cbPending": "Progreso aún sin subir",
+            "cbSyncing": "Subiendo el progreso",
+            "cbNew": "Nuevo progreso de otro dispositivo",
+            "cbLocal": "Guardado solo en este dispositivo (sin cuenta de jugador)",
+            "cbFrom": "guardado por última vez en %s",
+            "devTv": "TV",
+            "devPhone": "Teléfono",
+            "devPc": "PC",
+            "devHere": "este dispositivo",
+            "iaCloud": "Progreso en línea"
         },
         "ar": {
             "syncNewerTitle": "تقدمك على الإنترنت أحدث",
@@ -48,7 +87,20 @@
             "syncKeptAt": "حُفظت %s",
             "syncRestoreQ": "إعادة هذه النسخة من %s؟",
             "syncRestoreText": "تحل محل التقدم الحالي على كل الأجهزة. يُحفظ التقدم الحالي هنا إن أردت استعادته.",
-            "syncRestored": "%s: عادت النسخة السابقة."
+            "syncRestored": "%s: عادت النسخة السابقة.",
+            "syncUpTitle": "جارٍ حفظ تقدمك على الإنترنت",
+            "syncUpText": "لحظة: يُرسل تقدمك إلى حسابك لتكمل من أي جهاز.",
+            "cbSynced": "التقدم محفوظ على الإنترنت",
+            "cbPending": "لم يُرفع التقدم بعد",
+            "cbSyncing": "جارٍ رفع التقدم",
+            "cbNew": "تقدم جديد من جهاز آخر",
+            "cbLocal": "محفوظ على هذا الجهاز فقط (بدون حساب لاعب)",
+            "cbFrom": "آخر حفظ على %s",
+            "devTv": "التلفاز",
+            "devPhone": "الهاتف",
+            "devPc": "الحاسوب",
+            "devHere": "هذا الجهاز",
+            "iaCloud": "التقدم على الإنترنت"
         }
     });
 })();

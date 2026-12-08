@@ -625,6 +625,13 @@
   tick as a message it must act on. Background = `flush` -> `onSave('background')`. The USB copy's localStorage (no origin) is kept by
   `js/core/app-ls.js` (`AppLs`, `game_<id>_ls` up to 64 KB, else IndexedDB `mypc-appls`), seeded through `UsbPage.build(..., { ls })`,
   changes as `ls` messages. GUIDE.md section 4. Tests: `MYPC_ONLY=quitsave` (section 64), `appusb`.
+- **Every device, the newest progress (owner request 2026-12-08, build 216, SDK API 30)**: with a player account a game's saves go up at
+  every opening of My PC's menu over it (`onSave('pause')`, game-host `cloudSave` -> `Accounts.flush`) and at Quit before `?from=` loads
+  (`main.js goHome`, 6 s, card `acct-up`); opening reads the account first (build 215 rules: the online copy wins). Cloud badge `.cb` on
+  desktop / Start icons from `Accounts.gameStates(pid)` (synced / pending / syncing / new = came from another device, `arc_dev_acct_new`,
+  cleared by `Accounts.seen` when it opens here), redrawn by `Accounts.onState`. `SaveLog` lives in the game's saves `game_<id>__mypc`
+  (travels with them; ids are the full game id, `app-<id>` for store apps) with `dk` / `dm` / `dv` (`Device.kind()`), `SaveLog.where(e)`.
+  Strings `js/core/i18n-sync.js`. Tests: `MYPC_ONLY=multisave` (section 65).
 - **Control Panel > Installed apps (owner request 2026-12-03, build 212)**: page `apps` lists store apps; sub `app` = details (dates from
   `Cloud.installedAt` + `AppUsb.details` / `find`, size, files, method, saves), sub `saves` = Save history (`SaveLog`, js/core/save-log.js,
   profile key `save_log`, 10 per app, written by game-host `save` and bridges `files` write). Remove downloaded files = `AppUsb.remove` (admin,

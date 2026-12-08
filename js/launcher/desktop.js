@@ -93,6 +93,41 @@ var Desktop = (function () {
         return box;
     }
 
+    /* Cloud badge (owner request 2026-12-08, build 216: "a badge on games and apps: synced, not synced, new progress from another
+     * device"): only for a player account's games / apps that have saves. synced = green tick, pending / syncing = orange arrow up,
+     * new = blue arrow down (came from another device, not opened here yet). Accounts.onState redraws them in place. */
+    var CB_PATH = 'M7 19a5 5 0 0 1 .6-10 7 7 0 0 1 13.4 2 4 4 0 0 1 0 8z',
+        CB_MARK = { synced: 'M10 14l2.2 2.2L16 12.4', pending: 'M13 17.5v-6M10.3 14l2.7-2.7 2.7 2.7', syncing: 'M13 17.5v-6M10.3 14l2.7-2.7 2.7 2.7', 'new': 'M13 11.5v6M10.3 15l2.7 2.7 2.7-2.7' },
+        cbMap = null;
+    function cloudStates() {
+        if (!cbMap) { try { cbMap = typeof Accounts !== 'undefined' && Accounts.gameStates ? Accounts.gameStates(Profiles.current().id) : {}; } catch (e) { cbMap = {}; } }
+        return cbMap;
+    }
+    function cloudBadge(st) {
+        var s = el('span', 'cb cb-' + st);
+        s.setAttribute('aria-hidden', 'true');
+        s.innerHTML = '<svg viewBox="0 0 26 24"><path d="' + CB_PATH + '" fill="#fff"/><path d="' + CB_MARK[st] + '" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        return s;
+    }
+    function cloudText(id, st) {
+        var t = I18n.t(st === 'synced' ? 'cbSynced' : st === 'new' ? 'cbNew' : st === 'syncing' ? 'cbSyncing' : 'cbPending');
+        var last = typeof SaveLog !== 'undefined' ? SaveLog.last(id) : null, w = last ? SaveLog.where(last) : '';
+        return w ? t + ', ' + I18n.t('cbFrom').replace('%s', w) : t;
+    }
+    function updateCloud() {
+        cbMap = null;
+        var map = cloudStates(), list = document.querySelectorAll('.dicon[data-game], .stile[data-game]');
+        for (var i = 0; i < list.length; i++) {
+            var b = list[i], id = b.getAttribute('data-game'), st = map[id] || '', old = b.querySelector('.cb'),
+                was = old ? old.className.replace(/^cb cb-/, '') : '';
+            if (st === was) continue;
+            if (old) old.parentNode.removeChild(old);
+            if (st) b.appendChild(cloudBadge(st));
+            if (b._aria0) b.setAttribute('aria-label', b._aria0 + (st ? '. ' + cloudText(id, st) : ''));
+        }
+    }
+    if (typeof Accounts !== 'undefined' && Accounts.onState) Accounts.onState(updateCloud);
+
     // a launcher button: desktop icon, Start menu tile or taskbar button
     function button(cls, kind, item, withLabel) {
         var b = el('button', cls), label;
@@ -108,6 +143,9 @@ var Desktop = (function () {
             var badge = badgeFor(item), aria = label + '. ' + I18n.pick(item.manifest.description);
             if (badge) { b.appendChild(el('span', 'dot' + (badge === 'upd' ? ' dot-upd' : ''))); aria += '. ' + I18n.t(badge === 'new' ? 'badgeNew' : 'badgeUpdated'); }
             if (item.id === lastPlayed) aria += '. ' + I18n.t('lastPlayed');
+            var cs = cloudStates()[item.id];
+            b._aria0 = aria;
+            if (cs) { b.appendChild(cloudBadge(cs)); aria += '. ' + cloudText(item.id, cs); }
             b.setAttribute('aria-label', aria);
             b.onclick = function () { leaving = b; closeStart(true); play(item); leaving = null; };
         }
@@ -132,6 +170,7 @@ var Desktop = (function () {
 
     function renderIcons() {
         var box = $('desk-icons'), i;
+        cbMap = null;
         function add(kind, item) { if (item && onHome(item.id)) box.appendChild(button('dicon', kind, item, true)); }
         box.innerHTML = '';
         add('app', appById('explorer'));
@@ -401,6 +440,7 @@ var Desktop = (function () {
     /* ---------------- Start menu ---------------- */
 
     function renderStart() {
+        cbMap = null;
         var pin = $('start-pinned'), rec = $('start-recent'), i;
         pin.innerHTML = '';
         for (i = 0; i < APPS.length; i++) pin.appendChild(button('stile', 'app', APPS[i], true));

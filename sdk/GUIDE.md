@@ -118,7 +118,7 @@ MyPC.init({
     onPause:   function () {},       // REQUIRED: stop the loop (cancelAnimationFrame), stop/mute sound
     onResume:  function () {},       // REQUIRED: restart the loop, sound back on
     onDestroy: function () {},       // REQUIRED: stop everything: loops, timers, AudioContext.close()
-    onSave:    function (why) {},    // games with progress (API 29): save NOW (MyPC.save / MyPC.files); may return a Promise. why = 'quit' | 'background'
+    onSave:    function (why) {},    // games with progress (API 29): save NOW (MyPC.save / MyPC.files); may return a Promise. why = 'quit' | 'background' | 'pause' (API 30)
     onInput:   function (action, pressed, repeat, dev) {},  // optional: one call per action change
     onMenu:    function (id) {},     // optional: one of your pause-menu items was chosen
     onVolume:  function (v) {},      // optional: v = { music: 0..1, sfx: 0..1 } changed in the Control Panel
@@ -139,6 +139,15 @@ there arrive before the page closes. `onSave` may return a Promise (for `MyPC.fi
 background (the TV switched to another app or source and may close My PC without asking): save there too; nothing closes then.
 A game with progress **MUST** save in `onSave` (or after every change): `onDestroy` comes after it, is only for freeing things,
 and gets no time to wait for anything. Before My PC build 213 Quit closed the page at once and neither ran.
+
+**Your progress follows the player (API 30, My PC build 216).** When the player has a My PC player account, `MyPC.save` data (and a USB
+copy's `localStorage`) goes to the account and comes back on every TV, phone and PC signed in with it. My PC calls `onSave('pause')` each
+time its menu opens over your app and uploads what you saved right after, uploads again at Quit (`onSave('quit')`) before the desktop shows,
+and reads the account before your app opens, so `MyPC.load` / `init` data is always the newest copy played on any device (an older copy
+on this device never replaces newer online progress; it is kept in Control Panel > Accounts > Earlier copies). Save in `onSave` and you
+get all of this for free; never keep progress only in your own `localStorage` on a site copy (it stays on that device). The desktop icons
+show a badge: green = saved online, orange = not uploaded yet (offline), blue = new progress from another device not played here yet;
+Control Panel > Installed apps > Save history says which device (TV / Phone / PC) saved each time.
 
 **While paused your app gets no input at all (API 15).** From `onPause` to `onResume` My PC's menu (or one of its screens:
 multiplayer, permission prompts, Google sign-in) is on top and owns every button. My PC sends no actions and no `MyPC.gamepad`
@@ -648,7 +657,7 @@ the World records.
 - [ ] Own files loaded with `fetch()` and relative paths, classic scripts (no `type="module"`), saves in `MyPC.save`: the USB copy works without internet (section 22)
 - [ ] `onPause` stops the loop and sound; `onResume` restarts them; `onDestroy` stops everything
       and closes the `AudioContext`
-- [ ] progress is saved in `onSave` (Quit in My PC's menu, My PC in the background: section 4) or after every change, never only in `onDestroy`
+- [ ] progress is saved in `onSave` (Quit and the pause menu of My PC, My PC in the background: section 4) or after every change, never only in `onDestroy`
 - [ ] **game controller first**: every button, trigger and both sticks used through `MyPC.gamepad`, controls shown on screen, up to 4 pads by `dev`
 - [ ] input only through the SDK (`onInput` / `MyPC.isDown` / `MyPC.gamepad`), still playable with arrows + OK only
 - [ ] no `keydown` listeners of your own (Esc and the remote's Back reach you as `cancel`); `onInput` returns `false` for `cancel` on your first screen

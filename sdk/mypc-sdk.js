@@ -10,7 +10,7 @@
  *       onPause:   function () { ...stop the loop, mute... },
  *       onResume:  function () { ...restart the loop... },
  *       onDestroy: function () { ...stop everything, close the AudioContext... },
- *       onSave:    function (why) { ...MyPC.save(...) now; may return a Promise... },  // API 29: Quit ('quit') / background
+ *       onSave:    function (why) { ...MyPC.save(...) now; may return a Promise... },  // API 29: Quit ('quit') / background; API 30: 'pause'
  *       onInput:   function (action, pressed, repeat, dev) { ... },  // optional
  *       onMenu:    function (id) { ... }                            // optional, see setMenu()
  *   });
@@ -42,7 +42,7 @@
 var MyPC = (function () {
     'use strict';
 
-    var VERSION = 1, API = 29, HELLO_WAIT = 1200;
+    var VERSION = 1, API = 30, HELLO_WAIT = 1200;
     var handlers = {}, info = null, data = {}, started = false, destroyed = false, isReady = false;
     var hosted = false, hostWin = null, hostOrigin = '*', helloTimer = 0;
     var down = {};                       // action -> number of keys / buttons holding it
@@ -323,7 +323,7 @@ var MyPC = (function () {
             case 'pause': releaseAll(); gamepad._release(); call('onPause'); freeze(); break;
             case 'resume': thaw(function () { call('onResume'); }); break;
             case 'quit': saveThen(d && +d.wait > 0 ? Math.min(+d.wait, 10000) : 2700, 'quit', function () { post('bye'); }); break;
-            case 'flush': saveThen(0, 'background', null); break;
+            case 'flush': saveThen(0, d && d.why === 'pause' ? 'pause' : 'background', null); break;
             case 'destroy': destroyNow(); break;
             case 'input': setInput(d.action, !!d.pressed, d.repeat, d.dev); break;
             case 'menu': call('onMenu', d.id); break;
@@ -386,7 +386,8 @@ var MyPC = (function () {
     /* Quit in My PC's menu (API 29, build 213): the app saves BEFORE its page is closed. onSave(why) runs (it may return a Promise:
      * My PC waits for it, up to `wait` ms), then the page's own 'pagehide' and 'beforeunload' listeners (games made for a browser
      * save there), then onDestroy, then My PC is told it can close ('bye'). MyPC.save / localStorage / MyPC.files writes made meanwhile arrive first.
-     * why = 'quit' | 'background' (My PC went to the background: the TV may close it; nothing is closed and no 'bye'). */
+     * why = 'quit' | 'background' (My PC went to the background: the TV may close it; nothing is closed and no 'bye') | 'pause' (API 30:
+     * My PC's menu opened over the app; a player account's progress is then uploaded so another device goes on from here). */
     function destroyNow() {
         if (destroyed) return;
         destroyed = true; frozen = false; heldRaf = []; frozenMedia = []; frozenCtx = []; releaseAll(); gamepad._stop(); mic._stop(); stt._stop();

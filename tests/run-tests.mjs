@@ -404,6 +404,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'accounts') { await accountTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'multisave') { await multiSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'quitsave') { await quitSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'installed') { await installedAppsTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'audit') { await auditTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4354,6 +4355,7 @@ async function main() {
     await clockTests(browser, base);
     await auditTests(browser, base);
     await quitSaveTests(browser, base);
+    await multiSaveTests(browser, base);
     await installedAppsTests(browser, base);
 
     console.log('42d. remote shortcuts (per profile): Play / Pause = music, Guide = users; Control Panel > Shortcuts; the game menu\'s music button');
@@ -10388,6 +10390,123 @@ async function quitSaveTests(browser, base) {
     await p2.context().close();
 }
 
+async function multiSaveTests(browser, base) {
+    console.log('65. one game\'s progress on TV, phone and PC: up at every pause and quit, the newest copy when it opens, cloud badges, which device saved');
+    const APP = 'https://apps.example.test/ms/';
+    const doc = { id: 'ms', name: 'Multi save', description: 'x', url: APP, entry: APP + 'index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 0, config: {} };
+    const db = { apps: { ms: doc } };
+    const APPHTML = `<!doctype html><meta charset=utf-8><body style="background:#246;color:#fff;font:40px sans-serif"><div id=t>app</div><script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>
+        var level = 0;
+        window.bump = function () { level++; };
+        window.lv = function () { return level; };
+        MyPC.init({ onInit: function () { level = MyPC.load('level', 0); MyPC.ready(); }, onStart: function () {}, onPause: function () {}, onResume: function () {}, onDestroy: function () {},
+            onSave: function (why) { MyPC.save('level', level); MyPC.save('why', why); } });
+    <\/script>`;
+    const setup = async (pg) => {
+        await routeHosted(pg, { offline: true });
+        await pg.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+        await pg.context().route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: APPHTML }));
+        await pg.addInitScript((a) => { if (window.top !== window) return; if (!localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: a.id, at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, doc);
+    };
+    const frameOf = async (pg) => { await pg.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 }); const f = pg.frames().find((x) => x.url().indexOf(APP) === 0); await f.waitForFunction(() => window.MyPC && MyPC.info()); return f; };
+    const cloud = () => { const p = Object.values(db.players || {})[0]; return p && p.data && p.data['app-ms'] ? p.data['app-ms'] : {}; };
+    const badge = (pg) => pg.evaluate(() => { const b = document.querySelector('#desk-icons [data-game="app-ms"] .cb'); return b ? b.className.replace('cb cb-', '') : ''; });
+    const waitBadge = (pg, st) => pg.waitForFunction((s) => { const b = document.querySelector('#desk-icons [data-game="app-ms"] .cb'); return b && b.className === 'cb cb-' + s; }, st, { timeout: 8000 }).then(() => true, () => false);
+
+    // the TV: a player account, plays to level 3, opens My PC's menu = the progress goes up at once
+    const tv = await newPage(browser, base, db);
+    await setup(tv);
+    await tv.goto(base + 'index.html');
+    await tv.waitForSelector('#desk-icons .dicon');
+    await tv.evaluate(() => new Promise((r) => Accounts.signUp('imad12', 'Secret#1', Profiles.current().id, r)));
+    await tv.goto(base + 'index.html?play=app-ms');
+    let f = await frameOf(tv);
+    await f.evaluate(() => { bump(); bump(); bump(); });
+    await tvMenu(tv);
+    await tv.waitForFunction(() => !document.getElementById('pause').hidden);
+    await tv.waitForTimeout(2600);
+    check(cloud().data && JSON.parse(cloud().data).level === 3 && JSON.parse(cloud().data).why === 'pause', 'opening My PC\'s menu over a game saves it (onSave "pause") and uploads it to the account: ' + (cloud().data || 'nothing'));
+    // plays on, then Quit: the new level goes up before the desktop shows
+    await tv.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Resume/.test(b.textContent)); q.click(); });
+    await tv.waitForFunction(() => GameHost.state() === 'running');
+    await f.evaluate(() => { bump(); });
+    await tvMenu(tv);
+    await tv.waitForFunction(() => !document.getElementById('pause').hidden);
+    await tv.waitForTimeout(650);
+    await tv.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Quit/.test(b.textContent)); q.click(); });
+    await tv.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
+    check(JSON.parse(cloud().data || '{}').level === 4, 'Quit uploads the progress before the desktop shows (level 4 online)');
+    check(await waitBadge(tv, 'synced'), 'the game\'s icon has the green "saved online" badge: ' + await badge(tv));
+    check(/Progress saved online, last saved on this device/.test(await tv.evaluate(() => document.querySelector('#desk-icons [data-game="app-ms"]').getAttribute('aria-label'))), 'Voice Guide reads the state and where it was saved');
+    const tvLog = await tv.evaluate(() => SaveLog.list('app-ms')[0]);
+    check(tvLog && tvLog.dk === 'tv' && await tv.evaluate((e) => SaveLog.mine(e), tvLog), 'the save history says which device saved (TV, this one): ' + JSON.stringify(tvLog));
+
+    // the phone signs in: the game shows the blue "new progress from another device" badge, opens on the TV's level
+    const ph = await newPage(browser, base, db, { phone: true });
+    await setup(ph);
+    await ph.goto(base + 'index.html');
+    await ph.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
+    const pid = await ph.evaluate(() => new Promise((r) => Accounts.signIn('imad12', 'Secret#1', (e, p) => r(p))));
+    await ph.evaluate((p) => localStorage.setItem('arc_profile', JSON.stringify(p)), pid);
+    await ph.reload();
+    await ph.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
+    check(await waitBadge(ph, 'new'), 'on the phone the game has the blue "new progress from another device" badge: ' + await badge(ph));
+    check(/New progress from another device, last saved on TV/.test(await ph.evaluate(() => document.querySelector('#desk-icons [data-game="app-ms"]').getAttribute('aria-label'))), 'and says it was saved on the TV');
+    await ph.goto(base + 'index.html?play=app-ms');
+    f = await frameOf(ph);
+    check(await f.evaluate(() => lv()) === 4, 'the phone continues from the TV\'s level (4)');
+    await f.evaluate(() => { bump(); bump(); });
+    await tvMenu(ph);
+    await ph.waitForFunction(() => !document.getElementById('pause').hidden);
+    await ph.waitForTimeout(650);
+    await ph.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Quit/.test(b.textContent)); q.click(); });
+    await ph.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
+    check(JSON.parse(cloud().data || '{}').level === 6 && await waitBadge(ph, 'synced'), 'the phone\'s progress (6) goes up on Quit; its badge is green (opening the game cleared "new")');
+    const devs = await ph.evaluate(() => SaveLog.list('app-ms').map((e) => e.dk).filter((d, i, a) => a.indexOf(d) === i).join());
+    check(devs === 'phone,tv', 'the history (it travels with the saves) lists both devices, newest first: ' + devs);
+
+    // back on the TV (My PC starts): blue badge, the game opens on the phone's level, the history says Phone
+    await tv.goto(base + 'index.html');
+    await tv.waitForSelector('#desk-icons .dicon');
+    check(await waitBadge(tv, 'new'), 'back on the TV the badge is blue (the phone played): ' + await badge(tv));
+    await tv.evaluate(() => { Win.open('settings', 'apps'); });
+    await tv.evaluate(() => { const r = [...document.querySelectorAll('.set-row')].find((x) => /Multi save/.test(x.textContent)); if (r) r.click(); });
+    const rows = await tv.evaluate(() => [...document.querySelectorAll('.set-main .set-row')].map((r) => r.textContent).join(' | '));
+    check(/Phone/.test(rows) && /Online progress/.test(rows) && /New progress from another device/.test(rows), 'Control Panel > Installed apps shows the device of the last save and the online state: ' + rows.slice(0, 400));
+    await tv.evaluate(() => Win.close());
+    await tv.goto(base + 'index.html?play=app-ms');
+    f = await frameOf(tv);
+    check(await f.evaluate(() => lv()) === 6, 'the TV continues from the phone\'s level (6)');
+
+    // offline: the badge says "not uploaded yet", then goes green when the network is back
+    db.down = true;
+    await f.evaluate(() => { bump(); });
+    await tvMenu(tv);
+    await tv.waitForFunction(() => !document.getElementById('pause').hidden);
+    await tv.waitForTimeout(650);
+    await tv.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Quit/.test(b.textContent)); q.click(); });
+    await tv.waitForSelector('#desk-icons .dicon', { timeout: 20000 });
+    check(await waitBadge(tv, 'pending'), 'offline, the badge is orange (progress not uploaded yet): ' + await badge(tv));
+    check(JSON.parse(cloud().data || '{}').level === 6, 'nothing went up while offline');
+    db.down = false;
+    await tv.evaluate(() => new Promise((r) => Accounts.flush(Profiles.current().id, 5000, r)));
+    check(JSON.parse(cloud().data || '{}').level === 7 && await waitBadge(tv, 'synced'), 'back online the progress goes up (7) and the badge turns green');
+
+    // the PC opens the game: the newest copy, whatever device it came from
+    const pc = await newPage(browser, base, db, { desktop: true });
+    await setup(pc);
+    await pc.goto(base + 'index.html');
+    await pc.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
+    const pp = await pc.evaluate(() => new Promise((r) => Accounts.signIn('imad12', 'Secret#1', (e, p) => r(p))));
+    await pc.evaluate((p) => localStorage.setItem('arc_profile', JSON.stringify(p)), pp);
+    await pc.goto(base + 'index.html?play=app-ms');
+    f = await frameOf(pc);
+    check(await f.evaluate(() => lv()) === 7, 'the PC opens the game on the last level played anywhere (7)');
+    check(tv.errors.length === 0 && ph.errors.length === 0 && pc.errors.length === 0, 'no page errors ' + tv.errors.concat(ph.errors, pc.errors).join('; '));
+    await tv.context().close(); await ph.context().close(); await pc.context().close();
+}
+
+
 // 63. Control Panel > Installed apps (owner request 2026-12-03): each app's version, install / update dates, USB size and file count,
 // last save + the last 10 behind Save history, Remove downloaded files (saves kept), Delete saved data. MYPC_ONLY=installed
 async function installedAppsTests(browser, base) {
@@ -10406,10 +10525,10 @@ async function installedAppsTests(browser, base) {
     // saves: the same key within 10 s is one entry; 12 different saves keep the last 10
     const log = await page.evaluate(() => {
         SaveLog.add('app-taxi', 'save', 'slot1', 100); SaveLog.add('app-taxi', 'save', 'slot1', 120);
-        const one = SaveLog.list('taxi').length;
+        const one = SaveLog.list('app-taxi').length;
         for (let i = 0; i < 12; i++) SaveLog.add('app-taxi', i % 2 ? 'file' : 'save', 'k' + i, 10 * i);
         Store.set('game_app-taxi_data', { slot1: { lvl: 3 }, opts: { snd: 1 } });
-        return { one, n: SaveLog.list('taxi').length, top: SaveLog.last('app-taxi').k };
+        return { one, n: SaveLog.list('app-taxi').length, top: SaveLog.last('app-taxi').k };
     });
     check(log.one === 1 && log.n === 10 && log.top === 'k11', 'SaveLog: a repeated save is one entry, 10 are kept, newest first ' + JSON.stringify(log));
     // the store list (the fake Firestore has no apps): the saved catalog, as offline
@@ -10435,7 +10554,7 @@ async function installedAppsTests(browser, base) {
     check(await page.evaluate(() => App.dialogOpen() && /Tangier TAXI/.test(document.getElementById('dialog-title').textContent) && document.activeElement.id === 'dialog-no'), 'it asks first (Cancel focused)');
     await page.evaluate(() => document.getElementById('dialog-yes').click());
     await page.waitForFunction(() => !AppUsb.details('taxi'), null, { timeout: 3000 }).catch(() => {});
-    check(await page.evaluate(() => !AppUsb.details('taxi') && !!Store.get('game_app-taxi_data', null) && SaveLog.list('taxi').length === 10), 'the downloaded copy is gone, the saves are kept');
+    check(await page.evaluate(() => !AppUsb.details('taxi') && !!Store.get('game_app-taxi_data', null) && SaveLog.list('app-taxi').length === 10), 'the downloaded copy is gone, the saves are kept');
     check(await page.evaluate(() => [...document.querySelectorAll('.set-info-row')].some((b) => /Not stored on a USB drive|no USB storage/.test(b.textContent)) && ![...document.querySelectorAll('.set-row')].some((b) => /^Remove downloaded files/.test(b.textContent))), 'the page shows it is no longer on the drive');
     // Delete saved data
     await page.evaluate(() => [...document.querySelectorAll('.set-row')].find((b) => /^Delete saved data/.test(b.textContent)).click());

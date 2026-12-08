@@ -5,6 +5,23 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
+## Feature: one game's progress on every device (2026-12-08, build 216, SDK API 30)
+imad: "true multi device cloud saving: play on the TV, go on on the phone, then the PC, always where I was; upload on every pause and
+exit; on open the most recent saves; a badge on the icons (synced / not synced / new from another device); the save history says which
+device saved".
+- Checked: the account sync (build 215) already read the cloud before a game opened, but uploaded only 5 s after a change on the
+  desktop page: a Quit went straight to `?from=` and the game page never uploaded; the pause menu saved nothing.
+- Changed: My PC's menu over a game = `onSave('pause')` + upload (`GameHost` `cloudSave`, `Accounts.flush`); Quit = upload before
+  the desktop shows (`main.js goHome`, 6 s max, card "Saving your progress online"); one sync at a time (`runSync`).
+  The save history moved into the game's own saves (`game_<id>__mypc`, so it travels with them) with the device (`dk` tv / phone / pc,
+  `dm` model, `dv` id; `Device.kind()`). Cloud badge on desktop / Start icons (`Accounts.gameStates` / `onState`, `.cb` in launcher.css),
+  "Online progress" row + device in Control Panel > Installed apps.
+- Left as ideas: the desktop left open does not poll the account (Firestore reads); it re-reads at start, after a Quit and when shown again
+  after 2 min. Profiles without a player account stay on their device (orange / no badge).
+- Tests: `MYPC_ONLY=multisave` (section 65: TV, phone and PC on one fake account), `accounts`, `quitsave`, `installed`.
+
+---
+
 ## Fix: fast updates of big apps were still slow (2026-12-03, build 214)
 
 Reported by imad: "the new patch zip system is not fast: even when there is only 1 patch file of 1 MB it still takes long,

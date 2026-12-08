@@ -80,6 +80,7 @@ var AppLs = (function () {
         delete dirty[id];
         if (o.pid !== Store.profile()) return cb();               // the profile changed meanwhile: never write into another one's
         if (text.length > MAX) { if (typeof Reports !== 'undefined') Reports.add(id, { kind: 'error', msg: 'localStorage over ' + (MAX >> 20) + ' MB: not kept' }); return cb(); }
+        if (typeof SaveLog !== 'undefined') { try { SaveLog.add(id, 'save', 'localStorage', text.length); } catch (e) {} }
         if (text.length <= SMALL) {
             Store.set(skey(id), o.map);
             return was ? idbPut(k, null, function () { cb(); }) : cb();

@@ -660,7 +660,17 @@
     function whenText(ts) { if (!(ts > 0)) return t('iaUnknown'); var d = new Date(ts); return Desktop.dateText(d, { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + Desktop.timeText(d); }
     function saveData(id) { var v = Store.get('game_' + id + '_data', null); if (!v || typeof v !== 'object') return null; var k = Object.keys(v).length; return k ? { keys: k, bytes: JSON.stringify(v).length } : null; }
     function repoOf(url) { var m = /^https:\/\/([a-z0-9-]+)\.github\.io\/([^/?#]+)/i.exec(String(url || '')); return m ? 'github.com/' + m[1] + '/' + m[2] : ''; }
-    function saveWhat(e) { return t(e.w === 'file' ? 'iaSaveFile' : 'iaSaveKey').replace('%k', e.k || '-') + ' · ' + sizeText(e.b); }
+    function saveWhat(e) {
+        var w = SaveLog.where ? SaveLog.where(e) : '';       // which device saved it (build 216)
+        return t(e.w === 'file' ? 'iaSaveFile' : 'iaSaveKey').replace('%k', e.k || '-') + ' · ' + sizeText(e.b) + (w ? ' · ' + w : '');
+    }
+    // the game's progress in the player account (same states as the desktop's cloud badge)
+    function cloudRow(out, id) {
+        if (typeof Accounts === 'undefined' || !Accounts.gameStates) return;
+        var pid = Profiles.current().id, st = Accounts.signedIn(pid) ? Accounts.gameStates(pid)[id] : '';
+        if (!Accounts.signedIn(pid)) { if (saveData(id)) out.push({ kind: 'info', label: t('iaCloud'), value: t('cbLocal') }); return; }
+        if (st) out.push({ kind: 'info', label: t('iaCloud'), value: t(st === 'synced' ? 'cbSynced' : st === 'new' ? 'cbNew' : st === 'syncing' ? 'cbSyncing' : 'cbPending') });
+    }
     function infoAgain(idx) { if (Win.current() === 'settings' && page === 'apps') { var f = renderMain(idx); if (f) Focus.focus(f); } }
     function savesAt() { for (var i = 0; i < rows.length; i++) if (rows[i].saves) return i; return 1; }
 
@@ -682,7 +692,7 @@
                 if (v) parts.push(t('iaVer').replace('%v', v));
                 if (d && d.bytes) parts.push(sizeText(d.bytes));
                 var last = typeof SaveLog !== 'undefined' ? SaveLog.last(g.id) : null;
-                if (last) parts.push(t('iaSavedAt').replace('%s', whenText(last.at)));
+                if (last) parts.push(t('iaSavedAt').replace('%s', whenText(last.at)) + (SaveLog.where && SaveLog.where(last) ? ' (' + SaveLog.where(last) + ')' : ''));
                 out.push({ kind: 'action', label: I18n.pick(g.manifest.title), desc: parts.join(' · '), run: function () { openInfo(g.id); } });
             })(inst[i]);
         }
@@ -734,6 +744,7 @@
         var sd = saveData(g.id), log = typeof SaveLog !== 'undefined' ? SaveLog.list(g.id) : [];
         out.push({ kind: 'info', label: t('iaSaveData'), value: sd ? sizeText(sd.bytes) : t('iaNone'), desc: sd ? t('iaSaveKeys').replace('%n', sd.keys) : '' });
         out.push({ kind: 'info', label: t('iaLastSave'), value: log.length ? whenText(log[0].at) : t('iaNever'), desc: log.length ? saveWhat(log[0]) : '' });
+        cloudRow(out, g.id);
         if (log.length) out.push({ kind: 'action', saves: true, label: t('iaSaveHistory'), desc: t('iaSaveHistoryDesc').replace('%n', log.length), run: function () { sub = 'saves'; var f = renderMain(1); if (f) Focus.focus(f); } });
         // remove what was downloaded: it downloads again the next time it opens (owner request 2026-12-03); saves are kept
         if (onUsb) admin(out, { kind: 'action', label: t('iaRemoveFiles'), desc: t('iaRemoveFilesDesc'), run: function () {
