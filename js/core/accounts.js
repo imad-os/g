@@ -173,6 +173,11 @@ var Accounts = (function () {
     }
     // a time in ms (not "| 0": that cuts it to 32 bits, and a cut time against a whole one picks the wrong copy)
     function ms(v) { v = +v; return v > 0 ? v : 0; }
+    // the time on the server's clock (Cloud.now: corrected by the last answer of Firestore, also offline), so times made on two
+    // devices compare right even when one of them has its clock wrong
+    function now() { return typeof Cloud !== 'undefined' && Cloud.now ? Cloud.now() : Date.now(); }
+    // when a part was changed here (the parts map keeps it; 1 = written by a build before 217: time unknown)
+    function partTime(v) { v = ms(v); return v > 1 ? v : 0; }
     function okKey(k, v) { return typeof v === 'string' && /^[a-z0-9_.-]{1,80}$/i.test(k); }
     // puts a newer cloud copy over this profile's data (without the write hooks: it is not a local change).
     // Keys this device has and the copy lacks are kept, so a copy that misses something never wipes progress.
@@ -208,7 +213,8 @@ var Accounts = (function () {
     }
 
     /* What changed on this device since the last upload, per profile (arc_dev_acct_parts, kept over page changes:
-     * the game page writes, the desktop uploads): { g: { <game id>: 1 }, s: { <settings key>: 1 } }. An upload writes
+     * the game page writes, the desktop uploads): { g: { <game id>: ms }, s: { <settings key>: ms } }, ms = when it last
+     * changed here (server clock, now()); builds before 217 wrote 1 (time unknown). An upload writes
      * only those (updateMask data.<id> / settings.<key>), so an old copy of another game here never overwrites the
      * cloud. The whole document is written only when it does not exist yet or still has the old blob. */
     var PARTS = 'arc_dev_acct_parts';
@@ -217,8 +223,8 @@ var Accounts = (function () {
     function setParts(pid, v) { var m = partsMap(); if (v) m[pid] = v; else delete m[pid]; try { localStorage.setItem(PARTS, JSON.stringify(m)); } catch (e) {} }
     function addParts(pid, more) {
         var p = getParts(pid), k;
-        for (k in more.g) p.g[k] = 1;
-        for (k in more.s) p.s[k] = 1;
+        for (k in more.g) p.g[k] = Math.max(ms(p.g[k]), ms(more.g[k]) || 1);
+        for (k in more.s) p.s[k] = Math.max(ms(p.s[k]), ms(more.s[k]) || 1);
         setParts(pid, p);
     }
     function partOf(key) {
@@ -238,10 +244,16 @@ var Accounts = (function () {
      * ("base", arc_dev_acct_base, kept over page changes). Before anything goes up My PC reads the cloud copy first:
      *   - a part changed here whose cloud copy did NOT change since its base: this device's change goes up (progress made here,
      *     also offline, is never lost);
-     *   - a part whose cloud copy changed since (played on another device): THE ONLINE COPY WINS, also when the change here is
-     *     later in time. This device's version of a game is kept first (arc_dev_acct_prev, Control Panel > Accounts > Earlier
-     *     copies, Restore) and a card says so.
-     * The cloud document keeps the time of each part in settings._pt = { at, base, g: { <game>: ms }, s: { <setting>: ms } }
+     *   - a part whose cloud copy changed since (played on another device too, e.g. this one offline): THE MOST RECENT PROGRESS
+     *     WINS (owner request 2026-12-09, build 217: "if they played offline it must save locally, and when connected use the most
+     *     recent one, online vs local"). Build 215 always let the online copy win here, so progress made offline AFTER the other
+     *     device's was replaced. Compared: when the part last changed here (parts map, server clock) and when it was PLAYED on the
+     *     other device (_pt.pg / _pt.ps, not when it was uploaded: a phone that played offline at 11:00 and uploaded at 13:00 played
+     *     before a TV that played at 12:00). The losing version of a game is kept on this device (arc_dev_acct_prev, Control
+     *     Panel > Accounts > Earlier copies, Restore): this device's when the online copy wins, the online one when this device's
+     *     goes up; a card says which. A write of the same value again (a game that saves what it loaded) is no change (Store hooks).
+     * The cloud document keeps the time of each part in settings._pt = { at, base, g: { <game>: ms }, s: { <setting>: ms },
+     * pg: { <game>: played ms }, ps: { <setting>: changed ms } }
      * (inside settings so the published rules accept it as they are; never a profile key, it is not a string). _pt.at = the
      * document's at when _pt was written: a copy written later by an older build counts as "everything changed at at";
      * a part _pt does not list changed at _pt.base at the latest. */
@@ -267,6 +279,14 @@ var Accounts = (function () {
         if (!pt) return ms(data.at);
         var m = w.g ? pt.g : pt.s, v = m && typeof m === 'object' ? m[w.g || w.s] : undefined;
         return v !== undefined ? ms(v) : ms(pt.base);
+    }
+    // when the cloud copy of a part was played / changed (on the device that wrote it), for "the most recent wins"
+    // (pg / ps entries are "<played>@<stamp>": valid only while the part's stamp is still that one; a build before 217 that
+    // wrote the part later left the old entry behind, and then the stamp is all there is)
+    function madeOf(data, w) {
+        var pt = ptOf(data), m = pt ? (w.g ? pt.pg : pt.ps) : null, v = m && typeof m === 'object' ? m[w.g || w.s] : undefined;
+        var st = stampOf(data, w), p = /^(\d+)@(\d+)$/.exec(String(v));
+        return p && ms(p[2]) === st && ms(p[1]) ? Math.min(ms(p[1]), st) : st;
     }
     function pick(keys, w) {
         var out = {}, n = 0;
@@ -294,33 +314,35 @@ var Accounts = (function () {
             if (!m[op].length) delete m[op];
         }
     }
-    function keepCopy(pid, w, keys, cloudAt) {
-        var m = prevAll(), l = m[pid] || [];
-        l.unshift({ part: nameOf(w), game: w.g || '', at: Date.now(), cloud: cloudAt, keys: keys });
+    // src: 'here' = this device's version (the online one won), 'online' = the account's version (this device's won)
+    function keepCopy(pid, w, keys, cloudAt, src) {
+        var m = prevAll(), l = m[pid] || [], name = nameOf(w);
+        for (var i = 0; i < l.length; i++) if (l[i].part === name && same(l[i].keys, keys)) return;     // already kept (a retry)
+        l.unshift({ part: name, game: w.g || '', at: Date.now(), cloud: cloudAt, keys: keys, src: src || 'here' });
         if (l.length > PREV_MAX) l.length = PREV_MAX;
         m[pid] = l;
         prevSave(m);
     }
-    function copies(pid) { var l = prevAll()[pid] || []; return l.map(function (c) { return { part: c.part, game: c.game, at: c.at, cloud: c.cloud, size: JSON.stringify(c.keys).length }; }); }
+    function copies(pid) { var l = prevAll()[pid] || []; return l.map(function (c) { return { part: c.part, game: c.game, at: c.at, cloud: c.cloud, src: c.src || 'here', size: JSON.stringify(c.keys).length }; }); }
     // puts an earlier copy back (it becomes this device's newest change, so it goes up and wins); the version it replaces is kept
     function restore(pid, i) {
         var m = prevAll(), l = m[pid] || [], c = l[i];
         if (!c) return false;
-        var w = c.game ? { g: c.game } : { s: c.part.slice(2) }, now = pick(snapshot(pid), w), pre = prefix(pid), k;
+        var w = c.game ? { g: c.game } : { s: c.part.slice(2) }, cur = pick(snapshot(pid), w), pre = prefix(pid), k;
         l.splice(i, 1);
         if (l.length) m[pid] = l; else delete m[pid];
         prevSave(m);
-        if (now && !same(now, c.keys)) keepCopy(pid, w, now, ms((sec(pid) || {}).at));
+        if (cur && !same(cur, c.keys)) keepCopy(pid, w, cur, ms((sec(pid) || {}).at), 'here');
         try {
             // the copy's keys come back, keys it did not have go: the game sees exactly the version kept
-            for (k in (now || {})) if (!(k in c.keys)) localStorage.removeItem(pre + k);
+            for (k in (cur || {})) if (!(k in c.keys)) localStorage.removeItem(pre + k);
             for (k in c.keys) if (okKey(k, c.keys[k])) localStorage.setItem(pre + k, c.keys[k]);
             localStorage.setItem('arc_dev_backup_dirty', '1');
         } catch (e) {}
         // asked for by the player: it goes up even over a newer online copy (based on "the end of time")
         setBase(pid, nameOf(w), 9e15);
         var add = { g: {}, s: {} };
-        if (w.g) add.g[w.g] = 1; else add.s[w.s] = 1;
+        if (w.g) add.g[w.g] = now(); else add.s[w.s] = now();
         addParts(pid, add);
         setDirty(pid, Date.now());
         if (pid === Store.profile()) schedule(pid, 1000);
@@ -328,26 +350,35 @@ var Accounts = (function () {
     }
     function dropCopy(pid, i) { var m = prevAll(), l = m[pid] || []; if (!l[i]) return false; l.splice(i, 1); if (l.length) m[pid] = l; else delete m[pid]; prevSave(m); return true; }
 
-    /* The cloud copy (just read) meets this device. Returns { took, replaced: [game ids] }.
-     * Parts changed here whose cloud copy changed since their base lose (kept first when they are a game's saves);
-     * the cloud copy then comes here when it is newer than the one this device had (parts still changed here stay). */
+    /* The cloud copy (just read) meets this device. Returns { took, replaced: [game ids], kept: [game ids] }.
+     * A part changed here whose cloud copy changed too since its base: the most recent wins. This device's older one loses
+     * (kept first when it is a game's saves: replaced); this device's newer one goes up (the online version kept first: kept).
+     * The cloud copy then comes here when it is newer than the one this device had (parts still changed here stay). */
     function reconcile(pid, data) {
-        var s = sec(pid), out = { took: false, replaced: [] };
+        var s = sec(pid), out = { took: false, replaced: [], kept: [] };
         if (!s) return out;
         var parts = getParts(pid), cloud = keysOf(data) || {}, local = null, lost = 0, k;
         var fresh = !ms(s.at);                         // first copy on this device (sign in on a device with its own profile)
-        function lose(w) {
+        function decide(w, here) {
+            if (!(stampOf(data, w) > baseOf(pid, w))) return false;      // nobody changed it online since: this device's goes up
+            if (w.g && holdG[w.g]) return false;       // the player is asked on the game page: neither goes anywhere meanwhile
             var cv = pick(cloud, w);
             if (!cv) return false;                     // the cloud never had this part: nothing newer online, this device's goes up
             local = local || snapshot(pid);
             var lv = pick(local, w);
-            if (w.g && lv && !same(lv, cv)) { keepCopy(pid, w, lv, stampOf(data, w)); out.replaced.push(w.g); }
+            if (partTime(here) > madeOf(data, w)) {
+                // progress made here (offline, or while the other device's upload waited) is the most recent: it goes up
+                if (w.g && !same(lv, cv)) { keepCopy(pid, w, cv, stampOf(data, w), 'online'); out.kept.push(w.g); }
+                setBase(pid, nameOf(w), stampOf(data, w));            // decided against this online copy: no question again
+                return false;
+            }
+            if (w.g && lv && !same(lv, cv)) { keepCopy(pid, w, lv, stampOf(data, w), 'here'); out.replaced.push(w.g); }
             setBase(pid, nameOf(w), null);
             lost++;
             return true;
         }
-        for (k in parts.g) if (stampOf(data, { g: k }) > baseOf(pid, { g: k }) && lose({ g: k })) delete parts.g[k];
-        for (k in parts.s) if (stampOf(data, { s: k }) > baseOf(pid, { s: k }) && lose({ s: k })) delete parts.s[k];
+        for (k in parts.g) if (decide({ g: k }, parts.g[k])) delete parts.g[k];
+        for (k in parts.s) if (decide({ s: k }, parts.s[k])) delete parts.s[k];
         if (lost) setParts(pid, parts);
         if (fresh) {
             // nothing on this device was based on the account: every game that differs is kept before the account's comes
@@ -358,7 +389,7 @@ var Accounts = (function () {
                 if (!w || !w.g || seen[w.g] || parts.g[w.g]) continue;
                 seen[w.g] = 1;
                 var lv = pick(local, w);
-                if (lv && !same(lv, pick(cloud, w))) { keepCopy(pid, w, lv, stampOf(data, w)); out.replaced.push(w.g); }
+                if (lv && !same(lv, pick(cloud, w))) { keepCopy(pid, w, lv, stampOf(data, w), 'here'); out.replaced.push(w.g); }
             }
         }
         if (ms(data.at) > ms(s.at) || lost) {
@@ -370,12 +401,17 @@ var Accounts = (function () {
             else if (!any) { setParts(pid, null); setDirty(pid, 0); }
         }
         if (out.replaced.length) told(pid, out.replaced);
+        if (out.kept.length) toldKept();
         return out;
     }
     function told(pid, games) {
         for (var i = 0; i < prevHooks.length; i++) try { prevHooks[i](pid, games); } catch (e) {}
         if (typeof Notify === 'undefined' || typeof I18n === 'undefined') return;
         try { Notify.show({ id: 'acct-sync', kind: 'info', title: I18n.t('syncNewerTitle'), text: I18n.t('syncNewerText') }); } catch (e2) {}
+    }
+    function toldKept() {
+        if (typeof Notify === 'undefined' || typeof I18n === 'undefined') return;
+        try { Notify.show({ id: 'acct-sync', kind: 'info', title: I18n.t('syncLocalTitle'), text: I18n.t('syncLocalText') }); } catch (e2) {}
     }
 
     // The cloud copy first, then what changed here (only the parts that won). cb(err, took, replaced). gone(): the caller
@@ -387,10 +423,11 @@ var Accounts = (function () {
         if (!s || !s.uid) return cb('signedout');
         token(pid, function (err, t) {
             if (err) return cb(err);
-            if (gone()) return cb('late');
             var path = 'players/' + s.uid;
             Cloud.get(path, 8000, function (e2, data, ut) {
-                if (gone()) return cb('late');
+                // the caller stopped waiting (a game opened with what this device had): nothing is applied under it, but the
+                // game page is told when the online copy of a game changed since this device's (it offers to restart with it)
+                if (gone()) { if (!e2 && data) lateCheck(pid, data); return cb('late'); }
                 if (e2 && e2 !== 'notfound') return cb(e2 === 'network' ? 'offline' : e2);
                 lastSync = Date.now();
                 var r = { took: false, replaced: [] };
@@ -399,8 +436,8 @@ var Accounts = (function () {
                     var r2 = reconcile(pid, data);
                     r.took = r.took || r2.took; r.replaced = r2.replaced;
                 }
-                var parts = getParts(pid);
-                var want = e2 === 'notfound' || !!dirtyMap()[pid] || Object.keys(parts.g).length || Object.keys(parts.s).length || (data && legacyOf(data));
+                var parts = upParts(pid), held = Object.keys(getParts(pid).g).length > Object.keys(parts.g).length;
+                var want = e2 === 'notfound' || (!!dirtyMap()[pid] && !held) || Object.keys(parts.g).length || Object.keys(parts.s).length || (data && legacyOf(data));
                 if (!want) return cb(null, r.took, r.replaced);
                 write(pid, t, path, e2 === 'notfound' ? null : data, ut, function (e3) {
                     // someone wrote between the read and the write: read again (once) and decide again
@@ -413,18 +450,21 @@ var Accounts = (function () {
 
     // writes this device's parts that won (data: the cloud copy just read, null: there is none)
     function write(pid, t, path, data, ut, cb) {
-        var parts = getParts(pid), started = Date.now();
+        var parts = upParts(pid), started = Date.now(), all0 = getParts(pid), keep = { g: {}, s: {} };
+        for (var h in all0.g) if (!(h in parts.g)) keep.g[h] = all0.g[h];        // held (a choice waits on the game page): stays here
         // every write is later than the copy it follows, whatever this device's clock says (a clock behind would make the next
         // device think nothing changed): at = past the copy just read and every time in it
         var pt0 = ptOf(data), after = data ? Math.max(ms(data.at), pt0 ? ms(pt0.base) : 0) : 0, k0;
         if (pt0) for (k0 in (pt0.g || {})) after = Math.max(after, ms(pt0.g[k0]));
         if (pt0) for (k0 in (pt0.s || {})) after = Math.max(after, ms(pt0.s[k0]));
-        function stampNow() { return Math.max(Date.now(), after + 1); }
-        setParts(pid, null);
+        function stampNow() { return Math.max(now(), after + 1); }
+        // when a part was played here (not later than the write; unknown = the write)
+        function made(v, at) { v = partTime(v); return (v && v < at ? v : at) + '@' + at; }
+        setParts(pid, Object.keys(keep.g).length ? keep : null);
         function fail(e) { addParts(pid, parts); cb(e === 'network' ? 'offline' : e); }
         function saved(d, v2) {
-            var now = sec(pid), k;
-            if (now) { now.at = d.at; now.v2 = v2; setSec(pid, now); }
+            var cur = sec(pid), k;
+            if (cur) { cur.at = d.at; cur.v2 = v2; setSec(pid, cur); }
             // uploaded parts are based on this copy now; one written again meanwhile keeps this copy as its base
             var again = getParts(pid);
             for (k in parts.g) setBase(pid, 'g:' + k, again.g[k] ? d.at : null);
@@ -436,7 +476,9 @@ var Accounts = (function () {
             var d = docFor(pid);
             if (d.size > MAX_BLOB) return fail('too big');
             d.at = stampNow();
-            d.settings[PT] = { at: d.at, base: d.at, g: {}, s: {} };
+            d.settings[PT] = { at: d.at, base: d.at, g: {}, s: {}, pg: {}, ps: {} };
+            for (var k1 in parts.g) d.settings[PT].pg[k1] = made(parts.g[k1], d.at);
+            for (var k2 in parts.s) d.settings[PT].ps[k2] = made(parts.s[k2], d.at);
             Cloud.patch(path, d, ut ? { updateTime: ut } : (data ? null : { exists: false }), 10000, function (e2) {
                 if (e2 === 'conflict') return fail('conflict');
                 // rules from before data / settings (not published again): the old single-blob shape
@@ -453,20 +495,20 @@ var Accounts = (function () {
             if (full.size > MAX_BLOB) return fail('too big');
             for (i = 0; i < META.length; i++) if (full[META[i]] !== undefined) d[META[i]] = full[META[i]];
             d.data = {}; d.settings = {};
-            var pt = ptOf(data), np = { g: {}, s: {} }, ptPath = 'settings.' + quote(PT);
-            for (k in parts.g) { fields.push('data.' + quote(k)); if (full.data[k]) d.data[k] = full.data[k]; np.g[k] = at; }
-            for (k in parts.s) { fields.push('settings.' + quote(k)); if (keys[k] !== undefined && (w = partOf(k)) && w.s) d.settings[k] = keys[k]; np.s[k] = at; }
+            var pt = ptOf(data), np = { g: {}, s: {}, pg: {}, ps: {} }, ptPath = 'settings.' + quote(PT);
+            for (k in parts.g) { fields.push('data.' + quote(k)); if (full.data[k]) d.data[k] = full.data[k]; np.g[k] = at; np.pg[k] = made(parts.g[k], at); }
+            for (k in parts.s) { fields.push('settings.' + quote(k)); if (keys[k] !== undefined && (w = partOf(k)) && w.s) d.settings[k] = keys[k]; np.s[k] = at; np.ps[k] = made(parts.s[k], at); }
             if (pt) {
                 d.settings[PT] = { at: at };
                 fields.push(ptPath + '.at');
-                for (k in np.g) fields.push(ptPath + '.g.' + quote(k));
-                for (k in np.s) fields.push(ptPath + '.s.' + quote(k));
-                if (Object.keys(np.g).length) d.settings[PT].g = np.g;
-                if (Object.keys(np.s).length) d.settings[PT].s = np.s;
+                for (k in np.g) { fields.push(ptPath + '.g.' + quote(k)); fields.push(ptPath + '.pg.' + quote(k)); }
+                for (k in np.s) { fields.push(ptPath + '.s.' + quote(k)); fields.push(ptPath + '.ps.' + quote(k)); }
+                if (Object.keys(np.g).length) { d.settings[PT].g = np.g; d.settings[PT].pg = np.pg; }
+                if (Object.keys(np.s).length) { d.settings[PT].s = np.s; d.settings[PT].ps = np.ps; }
             } else {
                 // first _pt on this document (or an older build wrote after it): a part it does not list changed at the latest
                 // when the copy just read was written
-                d.settings[PT] = { at: at, base: ms(data.at), g: np.g, s: np.s };
+                d.settings[PT] = { at: at, base: ms(data.at), g: np.g, s: np.s, pg: np.pg, ps: np.ps };
                 fields.push(ptPath);
             }
             if (!Object.keys(d.data).length) delete d.data;              // nothing in the body that is not in the mask
@@ -493,30 +535,40 @@ var Accounts = (function () {
         sync(pid, function (err, took) { finish(!!took); }, function () { return done; });
     }
 
+    // offline (or Firestore busy): the progress stays on this device and goes up as soon as it can: tried again after
+    // 30 s, 1, 2, 4, 8 min, then every 10 min while something waits, and at once when the network comes back ('online')
+    var retryMs = 0, RETRY_MIN = 30000, RETRY_MAX = 600000;
     function schedule(pid, delay) {
         if (!started) return;
         clearTimeout(timer);
         timer = setTimeout(function () {
             if (busy) return schedule(pid, 5000);
             busy = true;
-            runSync(pid, function () { busy = false; });
+            runSync(pid, function (err) {
+                busy = false;
+                if (err && err !== 'signedout' && err !== 'too big' && pending(pid) && pid === Store.profile()) {
+                    retryMs = Math.min(RETRY_MAX, retryMs ? retryMs * 2 : RETRY_MIN);
+                    schedule(pid, retryMs);
+                } else if (!err) retryMs = 0;
+            });
         }, delay === undefined ? DEBOUNCE : delay);
     }
 
     // a change in a linked profile's data (also on the game page: uploaded later from the desktop)
-    Store.onWrite(function (k) {
+    Store.onWrite(function (k, changed) {
+        if (changed === false) return;              // the same value written again: not progress made here
         var m = /^arc_(p\d+)_/.exec(k), pid = m ? m[1] : (k === 'arc_profiles' ? Store.profile() : null);
         if (!pid || !sec(pid) || /_cloud_apps$/.test(k)) return;
         var w = m ? partOf(k.slice(m[0].length)) : null;
         if (w) {
-            var p = getParts(pid), b = baseMap()[pid];
-            if (w.g) p.g[w.g] = 1; else p.s[w.s] = 1;
+            var p = getParts(pid), b = baseMap()[pid], t = now();
+            if (w.g) p.g[w.g] = t; else p.s[w.s] = t;
             setParts(pid, p);
             // the copy this change is based on: the one this device has now
             if (!b || b[nameOf(w)] === undefined) setBase(pid, nameOf(w), ms((sec(pid) || {}).at));
         }
-        var d = dirtyMap()[pid] || 0, now = Date.now();
-        if (now - d > 2000) setDirty(pid, now);
+        var d = dirtyMap()[pid] || 0, tNow = Date.now();
+        if (tNow - d > 2000) setDirty(pid, tNow);
         if (pid === Store.profile()) schedule(pid);
         if (w && w.g) stateChanged();
     });
@@ -526,6 +578,8 @@ var Accounts = (function () {
         started = true;
         var pid = Store.profile();
         if (sec(pid) && dirtyMap()[pid]) schedule(pid, 5000);
+        // the network is back: what was played offline goes up now (compared with the online copy first)
+        window.addEventListener('online', function () { var p = Store.profile(); if (signedIn(p) && pending(p)) { retryMs = 0; schedule(p, 2000); } });
         // a page left open (a PC's browser tab): back to it, the online copy is read again before anything goes up
         document.addEventListener('visibilitychange', function () {
             var p = Store.profile();
@@ -546,10 +600,11 @@ var Accounts = (function () {
     function newMap() { var m = Store.rawGet(NEWK); return m && typeof m === 'object' ? m : {}; }
     function saveNew(m) { try { localStorage.setItem(NEWK, JSON.stringify(m)); } catch (e) {} }
     function markNew(pid, games) {
-        var m = newMap(), n = m[pid] || {}, any = false, now = Date.now();
-        for (var g in games) { n[g] = now; any = true; }
+        var m = newMap(), n = m[pid] || {}, any = false, tNow = Date.now();
+        for (var g in games) { n[g] = tNow; any = true; }
         if (!any) return;
         m[pid] = n; saveNew(m); stateChanged();
+        incoming(pid, Object.keys(games), false);
     }
     function seen(pid, g) {
         var m = newMap(), n = m[pid];
@@ -576,6 +631,61 @@ var Accounts = (function () {
         for (k in parts.g) out[k] = syncing[pid] ? 'syncing' : 'pending';
         return out;
     }
+    /* A game open on the game page while its online copy changes (owner request 2026-12-09, build 217): its saves are already in the
+     * game's memory, so newer online progress cannot just be put under it. incoming(pid, games, late): newer online progress of
+     * these games arrived (late: it was found after the game opened and NOT applied). main.js offers to restart the game with it;
+     * useOnline() then puts the account's copy of that game here (this device's is kept in Earlier copies). */
+    var inHooks = [], holdG = {};
+    // this page holds a game's saves back (neither uploaded nor replaced) while the player has the choice (main.js)
+    function hold(gid, on) { if (on) holdG[gid] = 1; else delete holdG[gid]; }
+    function upParts(pid) { var p = getParts(pid); for (var g in holdG) delete p.g[g]; return p; }
+    // reads the account's copy without changing anything here: tells incoming(..., late) about games changed online since
+    // this device's copy (the game page, at every pause of My PC's menu and back from the background). cb() when answered / timeout
+    function peek(pid, timeout, cb) {
+        cb = cb || function () {};
+        var done = false, tm = setTimeout(end, timeout || 4000);
+        function end() { if (done) return; done = true; clearTimeout(tm); cb(); }
+        if (!signedIn(pid)) return end();
+        sync(pid, end, function () { return true; });
+    }
+    function incoming(pid, games, late) { for (var i = 0; i < inHooks.length; i++) try { inHooks[i](pid, games, !!late); } catch (e) {} }
+    function lateCheck(pid, data) {
+        var cloud = keysOf(data) || {}, local = snapshot(pid), seen = {}, out = [];
+        for (var k in cloud) {
+            var w = partOf(k);
+            if (!w || !w.g || seen[w.g]) continue;
+            seen[w.g] = 1;
+            if (stampOf(data, w) > baseOf(pid, w) && !same(pick(local, w), pick(cloud, w))) out.push(w.g);
+        }
+        if (out.length) incoming(pid, out, true);
+    }
+    // the account's copy of one game, now, over this device's (cb(ok)); this device's version is kept in Earlier copies
+    function useOnline(pid, gid, cb) {
+        cb = cb || function () {};
+        var s = sec(pid);
+        if (!s || !s.uid) return cb(false);
+        token(pid, function (err, t) {
+            if (err) return cb(false);
+            Cloud.get('players/' + s.uid, 8000, function (e2, data) {
+                var w = { g: gid }, cv = !e2 && data ? pick(keysOf(data) || {}, w) : null;
+                if (!cv) return cb(false);
+                var lv = pick(snapshot(pid), w), pre = prefix(pid), k;
+                if (lv && !same(lv, cv)) keepCopy(pid, w, lv, stampOf(data, w), 'here');
+                try {
+                    for (k in (lv || {})) if (!(k in cv)) localStorage.removeItem(pre + k);
+                    for (k in cv) if (okKey(k, cv[k])) localStorage.setItem(pre + k, cv[k]);
+                    localStorage.setItem('arc_dev_backup_dirty', '1');
+                } catch (e3) {}
+                var parts = getParts(pid);
+                delete parts.g[gid];
+                setParts(pid, parts);
+                setBase(pid, nameOf(w), null);
+                stateChanged();
+                cb(true);
+            }, t);
+        });
+    }
+
     // one sync at a time; a call meanwhile waits for it (and its callback says how that one ended)
     function runSync(pid, cb) {
         if (waiters) { waiters.push(cb); return; }
@@ -690,7 +800,7 @@ var Accounts = (function () {
     return {
         signUp: signUp, signIn: signIn, check: check, changePassword: changePassword, forget: forget,
         pull: pull, upload: upload, sync: sync, flush: flush, gameStates: gameStates, seen: seen, onState: function (fn) { stateHooks.push(fn); }, start: start, copies: copies, restore: restore, dropCopy: dropCopy,
-        onReplaced: function (fn) { prevHooks.push(fn); }, isAccount: isAccount, signedIn: signedIn, asks: asks,
+        onReplaced: function (fn) { prevHooks.push(fn); }, onIncoming: function (fn) { inHooks.push(fn); }, useOnline: useOnline, hold: hold, peek: peek, isAccount: isAccount, signedIn: signedIn, asks: asks,
         unlocked: unlocked, unlock: unlock, validName: validName, clean: clean,
         token: token, uid: function (pid) { var s = sec(pid); return s && s.uid && s.rt ? s.uid : ''; }, _sha256: sha256, _secrets: all
     };

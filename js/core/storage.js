@@ -14,9 +14,12 @@ var Store = (function () {
 
     var hooks = [];
     function raw(k) { try { var v = localStorage.getItem(k); return v === null ? undefined : JSON.parse(v); } catch (e) { return undefined; } }
+    // hooks get (fullKey, changed): changed = false when the same value was written again (a game that saves what it
+    // loaded, at every start): the account sync does not count that as progress made here (js/core/accounts.js)
     function rawSet(k, v) {
-        try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { return false; }
-        for (var i = 0; i < hooks.length; i++) { try { hooks[i](k); } catch (e2) {} }
+        var json = JSON.stringify(v), old = null;
+        try { old = localStorage.getItem(k); localStorage.setItem(k, json); } catch (e) { return false; }
+        for (var i = 0; i < hooks.length; i++) { try { hooks[i](k, old !== json); } catch (e2) {} }
         return true;
     }
 
@@ -46,7 +49,11 @@ var Store = (function () {
         return v === undefined ? def : v;
     }
     function set(k, v) { return rawSet(key(k), v); }
-    function remove(k) { try { localStorage.removeItem(key(k)); } catch (e) {} for (var i = 0; i < hooks.length; i++) { try { hooks[i](key(k)); } catch (e2) {} } }
+    function remove(k) {
+        var had = false;
+        try { had = localStorage.getItem(key(k)) !== null; localStorage.removeItem(key(k)); } catch (e) {}
+        for (var i = 0; i < hooks.length; i++) { try { hooks[i](key(k), had); } catch (e2) {} }
+    }
 
     function dropPrefix(full) {
         try {
@@ -70,7 +77,7 @@ var Store = (function () {
         dropProfile: function (id) { dropPrefix(PREFIX + id + '_'); },
         rawGet: raw, rawSet: rawSet,
         fresh: function () { return fresh; },
-        onWrite: function (fn) { hooks.push(fn); }       // fn(fullKey) after every write (cloud backup)
+        onWrite: function (fn) { hooks.push(fn); }       // fn(fullKey, changed) after every write (cloud backup, account sync)
     };
 })();
 

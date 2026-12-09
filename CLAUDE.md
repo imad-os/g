@@ -123,6 +123,14 @@
   between read and write = read again). The game page (`?play=`) pulls (6 s) BEFORE the game opens; desktop start 4 s; a desktop
   page left open syncs again when shown after 2 min. A pull past its timeout is dropped (never applied under a running game).
   Tests: `MYPC_ONLY=accounts` (section 36).
+  **The most recent progress wins (owner request 2026-12-09, build 217: "if they played offline it must save locally, and when connected use
+  the most recent one, online vs local")**: replaces "the online copy wins" above for a part changed on both sides: compared by when it was
+  PLAYED (`arc_dev_acct_parts` keeps the time of the last real change, server clock `Cloud.now()` learned from Firestore's `updateTime` /
+  `readTime`, kept in `arc_dev_clock_off`; the cloud's `_pt.pg` / `_pt.ps` = `"<played>@<stamp>"`), the loser kept in Earlier copies (`src`
+  'here' / 'online'). A write of the same value is no change (Store hooks `(key, changed)`). Desktop retries uploads (30 s .. 10 min, `online`
+  event). Game page: newer online progress of the running game is never put under it (`Accounts.peek` at every pause, late pulls, back from
+  the background): card + My PC's menu item "Load the newer progress" (`GameHost.offerNewer`, `Accounts.useOnline` + restart), that game's
+  saves held meanwhile (`Accounts.hold`). Tests: `accounts`, `multisave`. See AUDIT_LOG.md.
 - **Game controllers first** (owner decision): apps must use every controller button. `Input.onPadRaw` reports every button / axis
   change; `game-host.js` forwards it to installed apps (`gp` messages, only while running) as `MyPC.gamepad` (API 9; standalone the
   SDK polls the pads itself and maps them to actions like `Input`).

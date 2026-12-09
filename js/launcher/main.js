@@ -312,6 +312,25 @@ var App = (function () {
         if (Accounts.signedIn(pid)) return Accounts.pull(pid, 6000, function () { startGameNow(id); });
         startGameNow(id);
     }
+    /* Newer online progress of the game that runs here (owner request 2026-12-09, build 217): found after it opened (the pull above
+     * timed out, or My PC's menu uploaded and read the account). It is never put under the running game; a card offers to restart
+     * the game with it (this device's version is kept in Earlier copies, js/core/accounts.js useOnline). */
+    var playing = '';
+    Accounts.onIncoming(function (pid, games) {
+        if (!playing || pid !== Profiles.current().id || games.indexOf(playing) < 0) return;
+        var gid = playing;
+        Accounts.hold(gid, true);                      // neither copy goes anywhere until the player chooses (or quits)
+        function load() {
+            Notify.hide('acct-game-newer');
+            Accounts.useOnline(pid, gid, function (ok) {
+                if (!ok) { GameHost.offerNewer(load); return Notify.show({ id: 'acct-game-newer', kind: 'err', title: I18n.t('syncGameNewerTitle'), text: I18n.t('syncGameNewerFail') }); }
+                location.replace(page('?play=' + encodeURIComponent(gid)));
+            });
+        }
+        // the remote: My PC's menu gets "Load the newer progress"; touch / mouse: the card itself
+        GameHost.offerNewer(load);
+        Notify.show({ id: 'acct-game-newer', kind: 'warn', timeout: 15000, title: I18n.t('syncGameNewerTitle'), text: I18n.t('syncGameNewerText'), onClick: load });
+    });
     function startGameNow(id) {
         $('desktop').hidden = true;
         if (window.Themes) Themes.apply();             // the game page builds no desktop: the profile's theme for the loading screen, My PC's menu, cards
@@ -321,7 +340,15 @@ var App = (function () {
             Store.set('last_game', g.id);
             Accounts.seen(Profiles.current().id, g.id);     // its badge "new progress from another device" goes: it is played here now
             Input.releasePlayKeys();                   // Play / Pause goes to the TV while a game runs (its Game Bar); an app asking for media keys takes it back
+            playing = g.id;
             GameHost.launch(g, goHome);
+            // back to this page after a while (a PC's tab left open, the TV on another source): was the game played elsewhere meanwhile?
+            var hiddenAt = 0;
+            document.addEventListener('visibilitychange', function () {
+                if (document.hidden) { hiddenAt = Date.now(); return; }
+                if (hiddenAt && Date.now() - hiddenAt > 60000 && Accounts.signedIn(Profiles.current().id)) Accounts.peek(Profiles.current().id, 8000);
+                hiddenAt = 0;
+            });
             Playtime.start(g.id, I18n.pick(g.manifest.title));     // the Playtime widget
             Widgets.background();                      // only the widgets that run in the background (Control Panel > Widgets)
             Push.start();                              // notifications also arrive during a game (small cards, no focus taken)
