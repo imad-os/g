@@ -47,6 +47,20 @@ var Cloud = (function () {
     }
     function toFields(o) { var f = {}; for (var k in o) if (o[k] !== undefined) f[k] = toValue(o[k]); return f; }
 
+    /* The device's clock can be wrong (a TV set by hand, a phone hours off): the server's time comes with every query answer
+     * (readTime) and every write (updateTime = when it was written, i.e. now). Kept as an offset (Cloud.now()) and on the device
+     * (arc_dev_clock_off, without the write hooks), so a device that starts offline still dates its progress right: the account
+     * sync (js/core/accounts.js) compares the times of progress made on different devices. */
+    var offset = null, OFFK = 'arc_dev_clock_off', saved = 0;
+    try { saved = +localStorage.getItem(OFFK) || 0; } catch (e) {}
+    function learn(iso) {
+        var t = Date.parse(iso || '');
+        if (isNaN(t)) return;
+        offset = t - Date.now();
+        if (Math.abs(offset - saved) > 1000) { saved = offset; try { localStorage.setItem(OFFK, String(Math.round(offset))); } catch (e) {} }
+    }
+    function now() { return Date.now() + (offset !== null ? offset : saved); }
+
     // cb(err, json, status): err is null, 'notfound', 'conflict', 'network' or 'http <n>'
     // token: a signed-in player's Firebase ID token (js/core/accounts.js), sent as Authorization
     function request(method, url, body, timeout, cb, token) {
@@ -81,6 +95,7 @@ var Cloud = (function () {
         if (pre && pre.updateTime) q = '?currentDocument.updateTime=' + encodeURIComponent(pre.updateTime);
         else if (pre && pre.exists === false) q = '?currentDocument.exists=false';
         request('PATCH', ROOT + '/' + path + q, { fields: toFields(data) }, timeout, function (err, r) {
+            if (!err && r && r.updateTime) learn(r.updateTime);
             cb(err, r ? r.updateTime : null);
         }, token);
     }
@@ -106,16 +121,17 @@ var Cloud = (function () {
         for (i = 0; i < fields.length; i++) q += 'updateMask.fieldPaths=' + encodeURIComponent(fields[i]) + '&';
         if (pre && pre.updateTime) q += 'currentDocument.updateTime=' + encodeURIComponent(pre.updateTime) + '&';
         else if (pre && pre.exists === true) q += 'currentDocument.exists=true&';
-        request('PATCH', ROOT + '/' + path + q.slice(0, -1), { fields: toFields(data) }, timeout, function (err, r) { cb(err, r ? r.updateTime : null); }, token);
+        request('PATCH', ROOT + '/' + path + q.slice(0, -1), { fields: toFields(data) }, timeout, function (err, r) {
+            if (!err && r && r.updateTime) learn(r.updateTime);
+            cb(err, r ? r.updateTime : null);
+        }, token);
     }
     // Structured query (needs a limit: the rules ask for one). parent '' = top level, or 'rooms/abc' for a subcollection.
     // cb(err, [{ id, data }])
-    // The TV's clock can be wrong: a query answer carries the server's time (readTime), kept as an offset (Cloud.now()).
-    var offset = null;
     function query(parent, structured, timeout, cb, token) {
         request('POST', ROOT + (parent ? '/' + parent : '') + ':runQuery', { structuredQuery: structured }, timeout, function (err, r) {
             if (err || !r || r.length === undefined) return cb(err || 'json', null);
-            if (r[0] && r[0].readTime && !isNaN(Date.parse(r[0].readTime))) offset = Date.parse(r[0].readTime) - Date.now();
+            if (r[0] && r[0].readTime) learn(r[0].readTime);
             var out = [];
             for (var i = 0; i < r.length; i++) {
                 if (!r[i].document) continue;
@@ -248,6 +264,6 @@ var Cloud = (function () {
         onChange: function (fn) { listeners.push(fn); },
         stats: stats, statsCached: statsCached, count: count,
         key: CFG.apiKey, request: request,
-        get: get, patch: patch, patchMask: patchMask, query: query, now: function () { return Date.now() + (offset || 0); }, synced: function () { return offset !== null; }, remove: remove, removeKeep: removeKeep, batchGet: batchGet, commit: commit, docName: function (path) { return DB + '/' + path; }, toFields: toFields, fromFields: fromFields
+        get: get, patch: patch, patchMask: patchMask, query: query, now: now, synced: function () { return offset !== null; }, remove: remove, removeKeep: removeKeep, batchGet: batchGet, commit: commit, docName: function (path) { return DB + '/' + path; }, toFields: toFields, fromFields: fromFields
     };
 })();

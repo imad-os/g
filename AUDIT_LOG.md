@@ -5,6 +5,32 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
+## Audit: saving and loading progress (2026-12-09, build 217)
+imad: "saving and loading need a real fix: check all code related to save progress data, players must not lose their progress; if they
+played offline it must save locally, and when connected use the most recent one, online vs local, prioritizing the most recent one".
+- Checked: every path that writes or reads saves: `Store` (storage.js), `game-host.js` `save` / `api.save`, SDK `onSave` (pause, quit,
+  background), `AppLs` (USB copy localStorage), `SaveLog`, the TV backup (`Backup.restore` only on a fresh TV, never over saves), the
+  account sync (`Accounts` sync / reconcile / write / pull / flush / restore), the pulls before a game and at start, `Cloud` times.
+- Found: (1) build 215 let the ONLINE copy win every conflict, so progress played offline after another device was replaced (kept only in
+  Earlier copies): the opposite of "most recent". (2) Any write marked a game as changed, even the same value again (games that save what
+  they loaded at start). (3) Times came from each device's own clock (a TV set by hand hours off picked the wrong copy). (4) Offline on the
+  desktop, a failed upload was never tried again until the next save or restart. (5) A game kept open on a page (PC tab) while another
+  device played could put its stale save over the newer one at the next pause; a pull that timed out on the game page was dropped silently.
+- Changed: conflicts are decided by WHEN each copy was PLAYED: local = the time of the last real change (parts map now keeps times),
+  cloud = `_pt.pg` / `_pt.ps` ("<played>@<stamp>", ignored when a pre-217 build rewrote the part) else the part's stamp; the loser of a game
+  is kept in Earlier copies (`src` here / online), a card says which won. Same-value writes are no change (`Store` hooks get `changed`).
+  Server time: `Cloud.now()` learns the offset from every write's `updateTime` and query `readTime`, kept in `arc_dev_clock_off` (not in
+  the backup). Desktop retries uploads 30 s .. 10 min and at the `online` event. Game page: My PC's menu reads the account first
+  (`Accounts.peek`) and, like a late pull or coming back from the background after 1 min, newer online progress of the running game
+  gives a card + "Load the newer progress" in the menu (`Accounts.useOnline`, restarts the game) while that game's saves are held
+  (`Accounts.hold`: neither uploaded nor replaced); ignored, the most recent wins after Quit.
+- Left as ideas: an app that keeps progress only in its own site `localStorage` (not `MyPC.save`) is never synced (the guide says so);
+  a pre-217 device still lets the online copy win.
+- Tests: `MYPC_ONLY=accounts` (section 36: most recent wins both ways, played vs uploaded time, same value, clock 6 h off, back online,
+  late pull, useOnline), `multisave` (section 65: a PC game left open while the TV plays on).
+
+---
+
 ## Feature: one game's progress on every device (2026-12-08, build 216, SDK API 30)
 imad: "true multi device cloud saving: play on the TV, go on on the phone, then the PC, always where I was; upload on every pause and
 exit; on open the most recent saves; a badge on the icons (synced / not synced / new from another device); the save history says which

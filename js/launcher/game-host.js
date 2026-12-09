@@ -704,6 +704,7 @@ var GameHost = (function () {
         try { if (typeof AppBoot !== 'undefined' && AppBoot.build()) parts.push('My PC ' + t('build').toLowerCase() + ' ' + AppBoot.build()); } catch (e) {}
         return parts.join(' · ');
     }
+    var newerFn = null;
     function renderPause(focusId) {
         var box = $('pause-items');
         box.innerHTML = '';
@@ -731,6 +732,8 @@ var GameHost = (function () {
         var extra = [];
         try { extra = (api && api.menuItems && api.menuItems()) || []; } catch (e) {}
         pauseItems = pauseItems.concat(extra);
+        // newer online progress of this game arrived while it runs (main.js, js/core/accounts.js useOnline): restart with it
+        if (newerFn) pauseItems.splice(1, 0, { id: '_newer', label: I18n.t('syncLoadNewer') });
         if (typeof TouchPad !== 'undefined' && TouchPad.canShow()) {          // touch devices
             if (TouchPad.available()) pauseItems.push({ id: '_touchpad', label: I18n.t('padSettings') });
             pauseItems.push({ id: '_padshow', label: I18n.t(TouchPad.hidden() ? 'padShow' : 'padHide') });
@@ -864,10 +867,16 @@ var GameHost = (function () {
     function cloudSave() {
         if (api && api.flush) { try { api.flush('pause'); } catch (e) {} }
         clearTimeout(cloudTimer);
-        cloudTimer = setTimeout(function () {
-            var up = function () { if (typeof Accounts !== 'undefined' && Accounts.flush) Accounts.flush(Profiles.current().id, 0); };
+        // the account's copy is read first (build 217): when another device saved this game since it opened here, the player is
+        // asked (main.js: "Load the newer progress" in this menu) and this game's saves wait instead of going up over it
+        var pid = Profiles.current().id, waits = 2, signed = typeof Accounts !== 'undefined' && Accounts.signedIn && Accounts.signedIn(pid);
+        function go() {
+            if (--waits) return;
+            var up = function () { if (signed && Accounts.flush) Accounts.flush(pid, 0); };
             if (typeof AppLs !== 'undefined') AppLs.flush(up); else up();
-        }, api && api.sdk ? 1500 : 200);
+        }
+        if (signed && Accounts.peek) Accounts.peek(pid, 4000, go); else go();
+        cloudTimer = setTimeout(go, api && api.sdk ? 1500 : 200);
     }
 
     // the multiplayer screens pause the game like the pause menu does (without the menu); true when this call paused it
@@ -926,6 +935,7 @@ var GameHost = (function () {
             else if (id === '_s_reset') { var all = prefs(); delete all[gid]; Store.set('app_prefs', all); if (api && api.prefs) api.prefs(); return pauseRedraw('_s_bg'); }
             return pauseRedraw(id);
         }
+        if (id === '_newer') { var fn = newerFn; newerFn = null; pauseRedraw('_resume'); if (fn) fn(); return; }
         if (id === '_quit') return quit();
         if (id === '_touchpad') return TouchPad.settings();           // the pause menu stays; the pad's own panel opens over it
         var r;
@@ -1109,6 +1119,7 @@ var GameHost = (function () {
     }
 
     return {
+        offerNewer: function (fn) { newerFn = typeof fn === 'function' ? fn : null; if (state === 'paused' && !$('pause').hidden && !pauseSub) pauseRedraw('_newer'); },
         loadingStatus: loadingStatus,
         loadingSteps: loadingSteps,
         loadingWait: loadingWait,       // a question on the start screen: the no-progress limit waits

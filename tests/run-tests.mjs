@@ -176,7 +176,8 @@ async function fakeFirestore(ctx, db) {
         const req = r.request(), u = new URL(req.url()), method = req.method();
         const p = decodeURIComponent(u.pathname).replace('/v1/' + FS_DB, '');
         const json = (status, o) => r.fulfill({ status, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify(o) });
-        const stamp = (k) => db._t[k] || (db._t[k] = '2026-01-01T00:00:0' + (db._n++ % 10) + '.' + String(db._n).padStart(6, '0') + 'Z');
+        // the real time (My PC learns the server's clock from updateTime, js/core/cloud.js), each one different (microseconds)
+        const stamp = (k) => db._t[k] || (db._t[k] = new Date().toISOString().replace('Z', String(db._n++ % 1000).padStart(3, '0') + 'Z'));
         const out = (col, id) => ({ name: FS_DB + '/' + col + '/' + id, fields: fsFields(db[col][id]), updateTime: stamp(col + '/' + id), createTime: '2026-01-01T00:00:00Z' });
         db.log.push(method + ' ' + p);
         // a player's own document: only with that account's ID token (firebase/firestore.rules)
@@ -1509,7 +1510,7 @@ async function main() {
         await frame.evaluate(() => MyPC.save('best', 7));
         await page.waitForTimeout(100);
         check(await page.evaluate(() => Store.get('game_app-star-catcher_data', {}).best === 7), 'MyPC.save stores data in the active profile');
-        check(await page.evaluate(() => { const l = SaveLog.last('star-catcher'); return !!l && l.k === 'best' && l.w === 'save' && Date.now() - l.at < 5000; }), 'and the save is noted for Control Panel > Installed apps (time, key, size)');
+        check(await page.evaluate(() => { const l = SaveLog.last('app-star-catcher'); return !!l && l.k === 'best' && l.w === 'save' && Date.now() - l.at < 5000; }), 'and the save is noted for Control Panel > Installed apps (time, key, size)');
         // MyPC.sensors (phones in a sensor mode): the app says which moves it wants; events come back with the player number
         await frame.evaluate(() => { window.__sv = []; window.__sm = []; MyPC.sensors.on('action', (e, p) => __sv.push(e.action + '/' + p)); MyPC.sensors.on('metrics', (m) => __sm.push(m.gait)); MyPC.sensors.on('config', (c) => { window.__scfg = c; }); MyPC.sensors.setup({ moves: ['JUMP', 'DUCK', 'NOPE'], metrics: { hz: 1 } }); });
         await frame.waitForFunction(() => window.__scfg, null, { timeout: 3000 });
@@ -10188,7 +10189,8 @@ async function accountTests(browser, base) {
         // ---- which copy wins (owner report 2026-12-07, build 215: "it used my PC's progress instead of the newest, my data was lost")
         // another device (with this build) writes a game: data + settings._pt, later than anything before
         const other = (games, sets) => {
-            const d = db.players[uid], at = Math.max(d.at, (d.settings._pt || {}).at || 0) + 5000;
+            // played on the other device a little AFTER everything before (build 217: the most recent progress wins)
+            const d = db.players[uid], at = Math.max(d.at, (d.settings._pt || {}).at || 0, Date.now()) + 5000;
             const pt = d.settings._pt && d.settings._pt.at === d.at ? d.settings._pt : { base: d.at, g: {}, s: {} };
             for (const g in games) { d.data[g] = games[g]; pt.g = pt.g || {}; pt.g[g] = at; }
             for (const k in (sets || {})) { d.settings[k] = sets[k]; pt.s = pt.s || {}; pt.s[k] = at; }
@@ -10198,8 +10200,8 @@ async function accountTests(browser, base) {
         const up = () => tv.evaluate(() => new Promise((res) => Accounts.upload(Store.profile(), res)));
         // the PC case: the TV played snake (level 40) after this device's last copy; this device still has level 20 and its game
         // writes it again (as a game does when it starts): the online copy wins, this device's is kept
-        other({ snake: { lvl: '40' } });
         await tv.evaluate(() => { Store.set('game_snake_lvl', 20); Store.set('game_snake_seen', 1); });
+        other({ snake: { lvl: '40' } });
         const pcCase = await up();
         const pcLocal = await tv.evaluate(() => [Store.get('game_snake_lvl'), Accounts.copies(Store.profile()).length, Accounts.copies(Store.profile())[0].game].join());
         check(pcCase === null && db.players[uid].data.snake.lvl === '40' && pcLocal === '40,1,snake',
@@ -10227,6 +10229,77 @@ async function accountTests(browser, base) {
         other({ snake: { lvl: '60' } });
         await up();
         check(db.players[uid].data.snake.lvl === '60' && await tv.evaluate(() => Store.get('game_snake_lvl')) === 60, 'offline progress on a game another device played meanwhile: the online copy wins');
+        // ---- the most recent progress wins (owner request 2026-12-09, build 217: "if they played offline it must save locally, and
+        // when connected use the most recent one, online vs local")
+        // another device played snake 2 min ago (uploaded just now); this device played it offline AFTER that: this device's goes up
+        const otherPlayed = (g, val, playedAgo) => {
+            other({ [g]: val });
+            const pt = db.players[uid].settings._pt; pt.pg = pt.pg || {}; pt.pg[g] = (Date.now() - playedAgo) + '@' + pt.g[g];
+        };
+        db.down = true;
+        await tv.evaluate(() => Store.set('game_snake_lvl', 61));
+        check(await up() === 'offline', 'offline: the progress stays on this device');
+        db.down = false;
+        otherPlayed('snake', { lvl: '50' }, 120000);
+        await up();
+        const recent = await tv.evaluate(() => { const c = Accounts.copies(Store.profile())[0]; return [Store.get('game_snake_lvl'), c.game, c.src].join(); });
+        check(db.players[uid].data.snake.lvl === '61' && recent === '61,snake,online',
+            'progress played here offline AFTER the other device played: the most recent (here, 61) goes up, the online one (50) is kept as an earlier copy (' + recent + ', cloud ' + db.players[uid].data.snake.lvl + ')');
+        check(await tv.evaluate(() => /on this device is newer/.test(document.getElementById('toast').textContent)), 'a card says this device\'s progress was newer and was saved online');
+        const pg = String(db.players[uid].settings._pt.pg.snake).split('@');
+        check(+pg[1] === db.players[uid].settings._pt.g.snake && +pg[0] <= +pg[1] && +pg[0] > 0,
+            'the cloud keeps when the game was PLAYED (_pt.pg), not only when it was uploaded');
+        // the reverse: this device played offline BEFORE the other device: the online copy wins, this device's is kept
+        db.down = true;
+        await tv.evaluate(() => Store.set('game_snake_lvl', 62));
+        await up();
+        db.down = false;
+        await tv.waitForTimeout(50);
+        otherPlayed('snake', { lvl: '90' }, 0);
+        await up();
+        const older = await tv.evaluate(() => { const c = Accounts.copies(Store.profile())[0]; return [Store.get('game_snake_lvl'), c.src, c.size > 0].join(); });
+        check(db.players[uid].data.snake.lvl === '90' && older === '90,here,true', 'played here offline BEFORE the other device: the online copy (90) wins, this device\'s (62) is kept (' + older + ')');
+        // a device that uploads late what it played early (a phone offline at 11:00, online at 13:00) loses against a TV that played at 12:00
+        await tv.evaluate(() => Store.set('game_snake_lvl', 91));
+        otherPlayed('snake', { lvl: '5' }, 3600000);      // played an hour ago elsewhere, uploaded only now
+        await up();
+        check(db.players[uid].data.snake.lvl === '91', 'progress compared by when it was played, not when it was uploaded: this device\'s more recent 91 wins over an older upload');
+        // the same value written again (a game that saves what it loaded) is not progress made here
+        await up();
+        await tv.evaluate(() => Store.set('game_snake_lvl', 91));
+        check(await tv.evaluate(() => !(JSON.parse(localStorage.getItem('arc_dev_acct_parts') || '{}')[Store.profile()] || { g: {} }).g.snake), 'writing the same save again marks nothing to upload');
+        other({ snake: { lvl: '92' } });
+        await tv.evaluate(() => Store.set('game_snake_lvl', 91));
+        await up();
+        check(db.players[uid].data.snake.lvl === '92' && await tv.evaluate(() => Store.get('game_snake_lvl')) === 92, 'so a game re-saving an old copy at start never beats newer online progress (92)');
+        // the device's clock is wrong: the time of progress made here comes from the server's clock (learned from Firestore's answers)
+        await tv.evaluate(() => { window.__now = Date.now; Date.now = () => window.__now() - 6 * 3600 * 1000; Store.set('game_merge_best', 7100); });
+        await up();                                        // any answer of Firestore tells the server's time
+        const skew = await tv.evaluate(() => { Store.set('game_snake_lvl', 93); return JSON.parse(localStorage.getItem('arc_dev_acct_parts'))[Store.profile()].g.snake; });
+        const offK = await tv.evaluate(() => +localStorage.getItem('arc_dev_clock_off') || 0);
+        await tv.evaluate(() => { Date.now = window.__now; });
+        check(Math.abs(skew - Date.now()) < 60000, 'a device clock 6 h behind still dates its progress right (server time; off by ' + Math.round((Date.now() - skew) / 1000) + ' s)');
+        check(Math.abs(offK - 6 * 3600 * 1000) < 60000 && await tv.evaluate(() => !('arc_dev_clock_off' in Backup.snapshot())), 'the server clock offset is kept on the device (not in the TV backup): ' + offK);
+        await up();
+        // offline on the desktop: the progress goes up by itself as soon as the network is back
+        db.down = true;
+        await tv.evaluate(() => Store.set('game_snake_lvl', 94));
+        await tv.waitForTimeout(200);
+        db.down = false;
+        await tv.evaluate(() => window.dispatchEvent(new Event('online')));
+        for (let i = 0; i < 40 && db.players[uid].data.snake.lvl !== '94'; i++) await tv.waitForTimeout(200);
+        check(db.players[uid].data.snake.lvl === '94', 'back online, the progress made offline goes up by itself (no new save needed)');
+        // a game open here while its online copy changes (the pull timed out): it is not put under the game, the page is told
+        other({ snake: { lvl: '95' } });
+        const late = await tv.evaluate(() => new Promise((res) => {
+            let got = null; Accounts.onIncoming((pid, games, isLate) => { if (isLate) got = games.join(); });
+            Accounts.pull(Store.profile(), 1, () => setTimeout(() => res([got, Store.get('game_snake_lvl')].join()), 1500));
+        }));
+        check(late === 'snake,94', 'newer online progress found after a game opened is not applied under it; the game page is told (' + late + ')');
+        const used = await tv.evaluate(() => new Promise((res) => { Store.set('game_snake_lvl', 96); Accounts.useOnline(Store.profile(), 'snake', (ok) => res([ok, Store.get('game_snake_lvl'), Accounts.copies(Store.profile())[0].src].join())); }));
+        check(used === 'true,95,here', '"Load the newer progress" puts the online copy here and keeps this device\'s (' + used + ')');
+        await up();
+        check(db.players[uid].data.snake.lvl === '95', 'and this device\'s copy does not go up over it afterwards');
         // a device's clock behind: its write is still later than the copy it follows
         const before = db.players[uid].at;
         await tv.evaluate(() => { window.__now = Date.now; Date.now = () => window.__now() - 3600 * 1000; Store.set('game_merge_best', 7000); });
@@ -10241,7 +10314,7 @@ async function accountTests(browser, base) {
         await tv.goto(base + 'index.html?from=snake');
         await tv.waitForSelector('#desk-icons .dicon');
         // an older build writes without _pt: compared by the whole copy's time, the online copy still wins
-        db.players[uid].at += 5000; db.players[uid].data.snake = { lvl: '30' }; db.players[uid].data.merge = { best: '1' }; delete db._t['players/' + uid];
+        db.players[uid].at = Math.max(db.players[uid].at, Date.now()) + 60000; db.players[uid].data.snake = { lvl: '30' }; db.players[uid].data.merge = { best: '1' }; delete db._t['players/' + uid];
         await tv.evaluate(() => Store.set('game_merge_best', 5000));
         await tv.evaluate(() => new Promise((res) => Accounts.pull(Store.profile(), 3000, res)));
         const both = await tv.evaluate(() => [Store.get('game_snake_lvl'), Store.get('game_merge_best')].join());
@@ -10502,6 +10575,28 @@ async function multiSaveTests(browser, base) {
     await pc.goto(base + 'index.html?play=app-ms');
     f = await frameOf(pc);
     check(await f.evaluate(() => lv()) === 7, 'the PC opens the game on the last level played anywhere (7)');
+
+    // build 217: the PC's game stays open while the TV plays on (a browser tab left open). The PC's stale game is never put over the
+    // TV's newer progress: My PC's menu reads the account first, offers "Load the newer progress" and holds the PC's copy back
+    await tv.goto(base + 'index.html?play=app-ms');
+    let ft = await frameOf(tv);
+    await ft.evaluate(() => { bump(); bump(); });
+    await tvMenu(tv);
+    await tv.waitForFunction(() => !document.getElementById('pause').hidden);
+    await tv.waitForTimeout(650);
+    await tv.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Quit/.test(b.textContent)); q.click(); });
+    await tv.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
+    check(JSON.parse(cloud().data || '{}').level === 9, 'the TV played on to level 9 while the PC\'s game stayed open');
+    await tvMenu(pc);
+    await pc.waitForFunction(() => !document.getElementById('pause').hidden);
+    const offered = await pc.waitForFunction(() => [...document.querySelectorAll('#pause button')].some((b) => /Load the newer progress/.test(b.textContent)), null, { timeout: 8000 }).then(() => true, () => false);
+    await pc.waitForTimeout(2600);
+    check(offered && JSON.parse(cloud().data || '{}').level === 9, 'the PC\'s menu offers "Load the newer progress" and its old level 7 does not go up over the TV\'s 9 (online ' + JSON.parse(cloud().data || '{}').level + ')');
+    check(await pc.evaluate(() => /Newer progress for this game/.test(document.getElementById('toast').textContent)), 'a card says newer progress for this game was saved on another device');
+    await pc.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Load the newer progress/.test(b.textContent)); q.click(); });
+    await pc.waitForFunction(() => window.GameHost && GameHost.state && GameHost.state() === 'running', null, { timeout: 20000 }).catch(() => {});
+    f = await frameOf(pc);
+    check(await f.evaluate(() => lv()) === 9, 'choosing it restarts the game on the TV\'s level (9)');
     check(tv.errors.length === 0 && ph.errors.length === 0 && pc.errors.length === 0, 'no page errors ' + tv.errors.concat(ph.errors, pc.errors).join('; '));
     await tv.context().close(); await ph.context().close(); await pc.context().close();
 }

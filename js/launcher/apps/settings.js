@@ -536,7 +536,7 @@
         for (var i = 0; i < l.length; i++) {
             (function (c, i) {
                 var name = c.game ? gameName(c.game) : c.part;
-                out.push({ kind: 'action', label: name, desc: t('syncKeptAt').replace('%s', whenText(c.at)) + ' · ' + sizeText(c.size), run: function () {
+                out.push({ kind: 'action', label: name, desc: t(c.src === 'online' ? 'syncKeptOnline' : 'syncKeptAt').replace('%s', whenText(c.at)) + ' · ' + sizeText(c.size), run: function () {
                     App.confirm(t('syncRestoreQ').replace('%s', name), t('syncRestoreText'), function () {
                         if (Accounts.restore(id, i)) App.toast(t('syncRestored').replace('%s', name));
                         again();
