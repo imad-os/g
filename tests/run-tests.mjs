@@ -1510,7 +1510,7 @@ async function main() {
         await frame.evaluate(() => MyPC.save('best', 7));
         await page.waitForTimeout(100);
         check(await page.evaluate(() => Store.get('game_app-star-catcher_data', {}).best === 7), 'MyPC.save stores data in the active profile');
-        check(await page.evaluate(() => { const l = SaveLog.last('star-catcher'); return !!l && l.k === 'best' && l.w === 'save' && Date.now() - l.at < 5000; }), 'and the save is noted for Control Panel > Installed apps (time, key, size)');
+        check(await page.evaluate(() => { const l = SaveLog.last('app-star-catcher'); return !!l && l.k === 'best' && l.w === 'save' && Date.now() - l.at < 5000; }), 'and the save is noted for Control Panel > Installed apps (time, key, size)');
         // MyPC.sensors (phones in a sensor mode): the app says which moves it wants; events come back with the player number
         await frame.evaluate(() => { window.__sv = []; window.__sm = []; MyPC.sensors.on('action', (e, p) => __sv.push(e.action + '/' + p)); MyPC.sensors.on('metrics', (m) => __sm.push(m.gait)); MyPC.sensors.on('config', (c) => { window.__scfg = c; }); MyPC.sensors.setup({ moves: ['JUMP', 'DUCK', 'NOPE'], metrics: { hz: 1 } }); });
         await frame.waitForFunction(() => window.__scfg, null, { timeout: 3000 });
