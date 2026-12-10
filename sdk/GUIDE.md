@@ -229,6 +229,15 @@ a TV, and not while a gamepad is the active input. It is hidden while My PC's ow
 and the pause menu gets **Touch pad settings** and **Hide touch pad** / **Show touch pad** entries on touch devices (the player may
 hide the pad for one app, e.g. to play it by tapping; kept per app on the device). Do not rely on the pad being shown.
 
+**Multi-touch:** every finger is followed on its own. The player can hold the stick, press buttons with other fingers and slide a
+thumb from one button to the next at the same time; a button stays held while any finger is on it. **A touch that lands on no stick
+or button is not taken by the pad: it reaches your app** (your own `pointer*` / `touch*` handlers get it), so a camera drag or a tap
+on your scene works while the other hand holds the stick. Track your own fingers by `pointerId` (or `Touch.identifier`), never only
+the first touch, since the pad's fingers are not in your page. With the floating stick (default) the left half of the screen below
+the top strip is the stick's; with the D-pad it is yours too. On the **phone controller** (the game is on the TV, the phone shows no
+game) a drag on no control is the **right stick** (axes 2 / 3 of the pad, `MyPC.gamepad`): the place the finger lands is the centre,
+the stick's radius is a full push.
+
 What the pad sends (the same actions the TV remote and gamepads send, device `'touch'`):
 
 | Pad control | Action your `onInput` gets |

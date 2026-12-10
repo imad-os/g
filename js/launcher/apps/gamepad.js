@@ -69,7 +69,7 @@
     // controller on the TV sends (owner rule; a test compares them with a fake pad).
     // Pad mode is a real gamepad: the phone sends raw button bits of the W3C standard layout (PadSpec.index: B = 0, A = 1, Y = 2,
     // X = 3, + = 9, Home = 16, D-pad = 12..15) and the stick as axes; the TV makes a virtual gamepad of it (Input.virtualPad).
-    var DPAD = { up: 12, down: 13, left: 14, right: 15 }, gpBits = 0, gpHeld = {}, gpSent = '';
+    var DPAD = { up: 12, down: 13, left: 14, right: 15 }, gpBits = 0, gpHeld = {}, gpSent = '', gpLook = [0, 0];
     var root = null, code = '', player = 1, mode = 'pad', run = false, busy = false, conn = null, linked = false, sess = null, retry = 0, wait = 0, curReq = null, offerObj = null;
     var want = {}, sent = {}, ui = {}, saved = {}, cid = '', inPad = false, wl = null, session = '';
     // sensor modes
@@ -157,7 +157,8 @@
         ui.kb.hidden = !kbUi;
         ui.txt.hidden = !txUi;
         ui.sense.hidden = !senseUi;
-        if (padUi) VirtualPad.init(PadSpec.options({ onAction: padAction, mic: true, actions: padActions(), onSettings: function (open) { if (ui.bar) ui.bar.hidden = open || !inPad; } }));
+        // look: a drag on no control = the right stick (camera), owner request 2026-12-10: the stick, buttons and a camera drag at once
+        if (padUi) VirtualPad.init(PadSpec.options({ onAction: padAction, look: padLook, mic: true, actions: padActions(), onSettings: function (open) { if (ui.bar) ui.bar.hidden = open || !inPad; } }));
         else if (VirtualPad.active()) VirtualPad.hide();
         if (ptrUi) paintPtr();
         if (kbUi) { kStop(); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); }   // keys go to the controller, not to a button
@@ -269,14 +270,15 @@
         if (down) Haptics.buzz();
         sync();
     }
+    function padLook(x, y) { gpLook = [x, y]; sync(); }
     function sync() {
-        var x = (gpHeld.right ? 1 : 0) - (gpHeld.left ? 1 : 0), y = (gpHeld.down ? 1 : 0) - (gpHeld.up ? 1 : 0), k = gpBits + ',' + x + ',' + y;
+        var x = (gpHeld.right ? 1 : 0) - (gpHeld.left ? 1 : 0), y = (gpHeld.down ? 1 : 0) - (gpHeld.up ? 1 : 0), k = gpBits + ',' + x + ',' + y + ',' + gpLook;
         if (x && y) { x *= 0.7071; y *= 0.7071; }
         if (k === gpSent) return;
         gpSent = k;
-        send({ t: 'gp', b: gpBits, x: x, y: y });
+        send({ t: 'gp', b: gpBits, x: x, y: y, rx: gpLook[0], ry: gpLook[1] });
     }
-    function release() { gpBits = 0; gpHeld = {}; if (mode === 'keyboard') kbRelease(); else sync(); for (var a in want) if (want[a]) padAction(a, false); }
+    function release() { gpBits = 0; gpHeld = {}; gpLook = [0, 0]; if (mode === 'keyboard') kbRelease(); else sync(); for (var a in want) if (want[a]) padAction(a, false); }
     function onVis() { if (document.hidden) { release(); micStop(true); sttStop(); } else if (run) wake(); }
     function onBlur() { if (mode === 'keyboard') kbRelease(); }        // a key let go elsewhere never comes back as keyup
 
@@ -1267,7 +1269,7 @@
             if (saved.opt && typeof saved.opt.dpad === 'boolean') { if (saved.opt.dpad) PadSpec.setDpad(true); delete saved.opt.dpad; }   // the GamePad setting moved into the pad's layout
             cid = typeof saved.cid === 'string' && /^[a-z0-9]{6,24}$/.test(saved.cid) ? saved.cid : '';
             if (!cid) for (var i = 0; i < 12; i++) cid += 'abcdefghijklmnopqrstuvwxyz0123456789'.charAt(Math.floor(Math.random() * 36));
-            want = {}; sent = {}; micId = 0; field = null; clearTimeout(txTimer); txTimer = 0; txDirty = false; kHeld = {}; kWait = null; kWizard = -1; gpBits = 0; gpHeld = {}; gpSent = ""; ui = {}; inPad = false; aimLast = 0; calib = null; log = []; plot = []; seq = 0; acks = {}; rtt = 0; lastAction = null; rawSent = 0; rawLast = 0; cfg = null; perm = 'unknown';
+            want = {}; sent = {}; micId = 0; field = null; clearTimeout(txTimer); txTimer = 0; txDirty = false; kHeld = {}; kWait = null; kWizard = -1; gpBits = 0; gpHeld = {}; gpSent = ""; gpLook = [0, 0]; ui = {}; inPad = false; aimLast = 0; calib = null; log = []; plot = []; seq = 0; acks = {}; rtt = 0; lastAction = null; rawSent = 0; rawLast = 0; cfg = null; perm = 'unknown';
             diag = { acked: 0, tvDuplicate: 0, tvStale: 0, unacked: 0 };
             build(body);
             readable(); window.addEventListener('resize', readable); setTimeout(readable, 350);
