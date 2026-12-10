@@ -336,6 +336,10 @@
   Pairing is a QR code (own page Settings > Devices > Phone controller, `js/core/qr.js`, link `?pair=<code>` opens the Game controller and connects).
   **Owner decision: its Buttons mode reuses the existing virtual pad (`VirtualPad`, id `controller`), never a separately drawn pad;**
   **A B X Y in the Nintendo places** (pad button option `place`) ****the phone IS a virtual standard gamepad on the TV (`Input.virtualPad`, message `gp`: raw button bits + stick axes, device `pad10<player>`), never high-level actions** (owner rule, games must see exactly a real pad; Input.PAD_BUTTONS reads by position): A (right) = `ok` (jump + confirm, button 0), B (bottom) = `b` (run + cancel, button 1), X top and Y left = run, the + button = `menu` (Start), Home (pad option `home`) = `guide`**; same mapping in the shell's touch pad and the SDK's `MyPC.pad`.
+  **Multi-touch (owner request 2026-12-10, build 218)**: VirtualPad follows every finger by pointerId (library change 11: a button is held while
+  any finger is on it, the implicit touch capture is released so a thumb slides from button to button); a touch on no control is never
+  taken by the pad over games (it reaches the game frame: camera drags); in Buttons mode (option `look`, change 12) it is the RIGHT stick
+  (`rx` / `ry`, centre where the finger lands, follows past the radius). Tests: section 32 (shell) + the phone controller section.
   **Keyboard mode** (`keyboard`): a keyboard plugged into the phone is a whole Switch Pro style controller; keys mapped per control on the phone
   (`arc_dev_ctrlphone.keys`, ZQSD = D-pad by default), sends the same `gp` message (18 buttons, Capture = 17, `rx` / `ry` right stick), never keys;
   the screen draws the controller and lights the pressed control. The Buttons pad shows L and R by default (shoulder pills, VirtualPad `place: 'l' | 'r' | 'zl' | 'zr'`); its gear adds ZL ZR − Capture L3 R3.

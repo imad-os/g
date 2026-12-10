@@ -2617,7 +2617,7 @@ async function main() {
             MyPC.init({ pad: mode === 'off' ? false : undefined, onInit: function () { if (mode === 'own') MyPC.pad.init({ force: true, onAction: function (a, d) { window.padLog.push([a, d]); } }); MyPC.ready(); } });
         <\/script>`;
         const setup = async (o) => {
-            const pg = await newPage(browser, base, db, o);
+            const pg = await newPage((o && o.br) || browser, base, db, o);
             await routeHosted(pg, { offline: true });
             await pg.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', body: fs.readFileSync(path.join(ROOT, 'sdk/mypc-sdk.js')) }));
             await pg.context().route(APP + '**', (r) => {
@@ -2693,6 +2693,43 @@ async function main() {
         check(await fr.evaluate(() => !MyPC.isDown('jump') && MyPC.isDown('run') && MyPC.isDown('right')), 'releasing A keeps B and the stick');
         await fg.up(3); await fg.up(1); await wait(P);
         check(await fr.evaluate(() => !MyPC.isDown('run') && !MyPC.isDown('right')), 'all released');
+        // multi-touch, every finger on its own (owner request 2026-12-10)
+        await fg.down(4, pad.labels.A.x - 6, pad.labels.A.y); await fg.down(5, pad.labels.A.x + 6, pad.labels.A.y); await wait(P);
+        await fg.up(4); await wait(P);
+        check(await fr.evaluate(() => MyPC.isDown('jump')), 'two fingers on A, one lifted: A is still held');
+        await fg.up(5); await wait(P);
+        check(await fr.evaluate(() => !MyPC.isDown('jump')), 'the last finger lifted lets A go');
+        await fg.down(6, pad.labels.A.x, pad.labels.A.y); await wait(P);
+        await fg.move(6, (pad.labels.A.x + pad.labels.B.x) / 2, (pad.labels.A.y + pad.labels.B.y) / 2); await fg.move(6, pad.labels.B.x, pad.labels.B.y); await wait(P);
+        const slid = await fr.evaluate(() => [MyPC.isDown('jump'), MyPC.isDown('run')]);
+        check(!slid[0] && slid[1], 'a thumb sliding from A to B lets A go and presses B (' + slid + ')');
+        await fg.up(6); await wait(P);
+        check(await fr.evaluate(() => !MyPC.isDown('run') && !MyPC.isDown('jump')), 'lifting it lets B go');
+        // a touch on no control reaches the game under the pad, while the stick and a button are held (camera drag). Run in a
+        // browser without site isolation, like a phone: Android WebView (the APK) and Chrome on most phones keep a cross-origin
+        // app frame in the page's process, where every finger is hit-tested on its own (desktop Chrome sends all the fingers
+        // of one touch sequence to the frame the first finger touched).
+        {
+            const BR = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined, args: ['--disable-site-isolation-trials', '--disable-features=IsolateOrigins,site-per-process'] });
+            const G = await setup({ phone: true, br: BR });
+            const gfr = await openApp(G, 'pad-def');
+            const gp = await padOf(G), gf = await fingers(G);
+            const free = await G.evaluate(() => {
+                for (let y = 60; y < innerHeight - 20; y += 20) for (let x = Math.round(innerWidth * 0.52); x < innerWidth - 20; x += 20) { const e = document.elementFromPoint(x, y); if (e && e.tagName === 'IFRAME') return [x, y]; }
+                return null;
+            });
+            check(!!free, 'there is a free spot over the game in the right half (' + free + ')');
+            await gfr.evaluate(() => { window.__ptr = []; ['pointerdown', 'pointermove', 'pointerup'].forEach((t) => addEventListener(t, (e) => __ptr.push(t + ':' + e.pointerId))); });
+            await gf.down(1, gp.stick.x + 45, gp.stick.y); await gf.down(2, gp.labels.A.x, gp.labels.A.y); await wait(G);
+            await gf.down(7, free[0], free[1]); await gf.move(7, free[0] - 30, free[1] + 10); await gf.move(7, free[0] - 60, free[1] + 20); await wait(G);
+            const got = await gfr.evaluate(() => [window.__ptr.slice(), MyPC.isDown('right'), MyPC.isDown('jump')]);
+            check(got[0].some((x) => /^pointerdown/.test(x)) && got[0].some((x) => /^pointermove/.test(x)) && got[1] && got[2], 'a finger on no control reaches the game (down + drag) while the stick and A stay held (' + got[0].slice(0, 6).join(' ') + ')');
+            await gf.down(8, gp.labels.B.x, gp.labels.B.y); await wait(G);
+            check(await gfr.evaluate(() => MyPC.isDown('run') && MyPC.isDown('right') && MyPC.isDown('jump')), 'a fourth finger on B while the game has one: B pressed too');
+            await gf.up(8); await gf.up(7); await gf.up(2); await gf.up(1); await wait(G);
+            check(await gfr.evaluate(() => !MyPC.isDown('right') && !MyPC.isDown('jump') && !MyPC.isDown('run') && window.__ptr.some((x) => /^pointerup/.test(x))), 'all fingers lifted: everything released, the game got its pointerup');
+            await BR.close();
+        }
 
         // the pause button: My PC's pause menu; the pad hides while it is open; the menu offers "Touch pad settings"
         await tap(P, pad.labels['+'].x, pad.labels['+'].y);
@@ -3043,6 +3080,28 @@ async function main() {
         const back = await P1.evaluate(() => { const r = document.getElementById('vp-stick').getBoundingClientRect(); return [r.left, r.top]; });
         check(back[0] === home[0] && back[1] === home[1], 'lifting the finger puts the stick back in its place and releases the direction');
         check(!(await P1.evaluate(() => { const e = document.elementFromPoint(640, 170); return e && e.parentNode && e.parentNode.id !== 'vp-stick' && e.style.width === '50%'; })), 'the right half is not a stick zone');
+        // multi-touch on the phone controller: a drag on no control = the right stick (camera), with the stick held at once
+        await tv.evaluate(() => { window.__f0 = document.activeElement; const o = Input.virtualPad; window.__vp = []; Input.virtualPad = function () { window.__vp.push([].slice.call(arguments)); return o.apply(this, arguments); }; });
+        const lookAt = await P1.evaluate(() => { for (let y = 80; y < innerHeight - 20; y += 15) for (let x = Math.round(innerWidth * 0.52); x < innerWidth - 20; x += 15) { const e = document.elementFromPoint(x, y); if (e && e.id === 'vp-look') return [x, y]; } return null; });
+        check(!!lookAt, 'the phone controller has a free area for camera drags (' + lookAt + ')');
+        const pcdp = await P1.context().newCDPSession(P1); let pts = [];
+        const psend = (type, list) => pcdp.send('Input.dispatchTouchEvent', { type, touchPoints: (list || pts).map((p) => ({ x: p.x, y: p.y, id: p.id })) });
+        const pf = { down: async (id, x, y) => { pts = pts.filter((p) => p.id !== id).concat([{ id, x, y }]); await psend('touchStart'); },
+                     move: async (id, x, y) => { pts = pts.map((p) => p.id === id ? { id, x, y } : p); await psend('touchMove'); },
+                     up: async (id) => { const gone = pts.filter((p) => p.id === id); pts = pts.filter((p) => p.id !== id); await psend('touchEnd', gone); } };
+        await pf.down(1, st[0], st[1]); await pf.move(1, st[0] + st[2] * 0.9, st[1]);
+        await pf.down(2, lookAt[0], lookAt[1]); await pf.move(2, lookAt[0] - 400, lookAt[1]);
+        await tv.waitForFunction(() => { const v = window.__vp[window.__vp.length - 1]; return v && v[2] > 0.5 && v[5] <= -0.99; }, null, { timeout: 3000 });
+        check(await tv.evaluate(() => Input.isDownDev('pad101', 'right')), 'stick right + a drag to the left on no control = left stick right and right stick full left at once');
+        await pf.move(2, lookAt[0] - 400 + 30, lookAt[1]);
+        await tv.waitForFunction(() => { const v = window.__vp[window.__vp.length - 1]; return v && v[5] > -0.9 && v[5] < 0; }, null, { timeout: 3000 });
+        check(true, 'the centre followed the finger: turning back answers at once (right stick to the right)');
+        await pf.up(2);
+        await tv.waitForFunction(() => { const v = window.__vp[window.__vp.length - 1]; return v && v[5] === 0 && v[6] === 0 && v[2] > 0.5; }, null, { timeout: 3000 });
+        check(true, 'lifting the camera finger centres the right stick; the left stick stays held');
+        await pf.up(1);
+        await tv.waitForFunction(() => !Input.isDownDev('pad101', 'right'), null, { timeout: 3000 });
+        await tv.evaluate(() => { if (window.__f0) Focus.focus(window.__f0); });       // the held stick moved the TV's focus: put it back
         const P2 = await phone(2, 2);
         await tv.waitForFunction(() => Controllers.players()[2], null, { timeout: 40000 });
         await press(P2, 'A', true);
