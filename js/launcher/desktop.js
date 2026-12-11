@@ -95,7 +95,9 @@ var Desktop = (function () {
 
     /* Cloud badge (owner request 2026-12-08, build 216: "a badge on games and apps: synced, not synced, new progress from another
      * device"): only for a player account's games / apps that have saves. synced = green tick, pending / syncing = orange arrow up,
-     * new = blue arrow down (came from another device, not opened here yet). Accounts.onState redraws them in place. */
+     * new = blue arrow down (came from another device, not opened here yet). Accounts.onState redraws them in place.
+     * Owner request 2026-12-11 (build 219): synced is the normal state, so it shows NO badge (Voice Guide still says it);
+     * only orange (not uploaded yet) and blue (newer progress online) are drawn. */
     var CB_PATH = 'M7 19a5 5 0 0 1 .6-10 7 7 0 0 1 13.4 2 4 4 0 0 1 0 8z',
         CB_MARK = { synced: 'M10 14l2.2 2.2L16 12.4', pending: 'M13 17.5v-6M10.3 14l2.7-2.7 2.7 2.7', syncing: 'M13 17.5v-6M10.3 14l2.7-2.7 2.7 2.7', 'new': 'M13 11.5v6M10.3 15l2.7 2.7 2.7-2.7' },
         cbMap = null;
@@ -119,10 +121,9 @@ var Desktop = (function () {
         var map = cloudStates(), list = document.querySelectorAll('.dicon[data-game], .stile[data-game]');
         for (var i = 0; i < list.length; i++) {
             var b = list[i], id = b.getAttribute('data-game'), st = map[id] || '', old = b.querySelector('.cb'),
-                was = old ? old.className.replace(/^cb cb-/, '') : '';
-            if (st === was) continue;
-            if (old) old.parentNode.removeChild(old);
-            if (st) b.appendChild(cloudBadge(st));
+                was = old ? old.className.replace(/^cb cb-/, '') : '', show = st === 'synced' ? '' : st;
+            if (old && show !== was) old.parentNode.removeChild(old);
+            if (show && show !== was) b.appendChild(cloudBadge(show));
             if (b._aria0) b.setAttribute('aria-label', b._aria0 + (st ? '. ' + cloudText(id, st) : ''));
         }
     }
@@ -145,7 +146,7 @@ var Desktop = (function () {
             if (item.id === lastPlayed) aria += '. ' + I18n.t('lastPlayed');
             var cs = cloudStates()[item.id];
             b._aria0 = aria;
-            if (cs) { b.appendChild(cloudBadge(cs)); aria += '. ' + cloudText(item.id, cs); }
+            if (cs) { if (cs !== 'synced') b.appendChild(cloudBadge(cs)); aria += '. ' + cloudText(item.id, cs); }
             b.setAttribute('aria-label', aria);
             b.onclick = function () { leaving = b; closeStart(true); play(item); leaving = null; };
         }

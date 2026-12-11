@@ -10543,7 +10543,8 @@ async function multiSaveTests(browser, base) {
     const frameOf = async (pg) => { await pg.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 }); const f = pg.frames().find((x) => x.url().indexOf(APP) === 0); await f.waitForFunction(() => window.MyPC && MyPC.info()); return f; };
     const cloud = () => { const p = Object.values(db.players || {})[0]; return p && p.data && p.data['app-ms'] ? p.data['app-ms'] : {}; };
     const badge = (pg) => pg.evaluate(() => { const b = document.querySelector('#desk-icons [data-game="app-ms"] .cb'); return b ? b.className.replace('cb cb-', '') : ''; });
-    const waitBadge = (pg, st) => pg.waitForFunction((s) => { const b = document.querySelector('#desk-icons [data-game="app-ms"] .cb'); return b && b.className === 'cb cb-' + s; }, st, { timeout: 8000 }).then(() => true, () => false);
+    // synced = no badge at all (owner request 2026-12-11, build 219), but Voice Guide still says it
+    const waitBadge = (pg, st) => pg.waitForFunction((s) => { const i = document.querySelector('#desk-icons [data-game="app-ms"]'), b = i && i.querySelector('.cb'); if (!i) return false; return s === 'synced' ? !b && (i.getAttribute('aria-label') || '').indexOf(I18n.t('cbSynced')) >= 0 : !!b && b.className === 'cb cb-' + s; }, st, { timeout: 8000 }).then(() => true, () => false);
 
     // the TV: a player account, plays to level 3, opens My PC's menu = the progress goes up at once
     const tv = await newPage(browser, base, db);
@@ -10568,7 +10569,7 @@ async function multiSaveTests(browser, base) {
     await tv.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Quit/.test(b.textContent)); q.click(); });
     await tv.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
     check(JSON.parse(cloud().data || '{}').level === 4, 'Quit uploads the progress before the desktop shows (level 4 online)');
-    check(await waitBadge(tv, 'synced'), 'the game\'s icon has the green "saved online" badge: ' + await badge(tv));
+    check(await waitBadge(tv, 'synced'), 'the game\'s icon shows no badge once saved online (synced is the normal state): ' + await badge(tv));
     check(/Progress saved online, last saved on this device/.test(await tv.evaluate(() => document.querySelector('#desk-icons [data-game="app-ms"]').getAttribute('aria-label'))), 'Voice Guide reads the state and where it was saved');
     const tvLog = await tv.evaluate(() => SaveLog.list('app-ms')[0]);
     check(tvLog && tvLog.dk === 'tv' && await tv.evaluate((e) => SaveLog.mine(e), tvLog), 'the save history says which device saved (TV, this one): ' + JSON.stringify(tvLog));
@@ -10593,7 +10594,7 @@ async function multiSaveTests(browser, base) {
     await ph.waitForTimeout(650);
     await ph.evaluate(() => { const q = [...document.querySelectorAll('#pause button')].find((b) => /Quit/.test(b.textContent)); q.click(); });
     await ph.waitForSelector('#desk-icons .dicon', { timeout: 15000 });
-    check(JSON.parse(cloud().data || '{}').level === 6 && await waitBadge(ph, 'synced'), 'the phone\'s progress (6) goes up on Quit; its badge is green (opening the game cleared "new")');
+    check(JSON.parse(cloud().data || '{}').level === 6 && await waitBadge(ph, 'synced'), 'the phone\'s progress (6) goes up on Quit; its badge is gone (synced; opening the game cleared "new")');
     const devs = await ph.evaluate(() => SaveLog.list('app-ms').map((e) => e.dk).filter((d, i, a) => a.indexOf(d) === i).join());
     check(devs === 'phone,tv', 'the history (it travels with the saves) lists both devices, newest first: ' + devs);
 
@@ -10622,7 +10623,7 @@ async function multiSaveTests(browser, base) {
     check(JSON.parse(cloud().data || '{}').level === 6, 'nothing went up while offline');
     db.down = false;
     await tv.evaluate(() => new Promise((r) => Accounts.flush(Profiles.current().id, 5000, r)));
-    check(JSON.parse(cloud().data || '{}').level === 7 && await waitBadge(tv, 'synced'), 'back online the progress goes up (7) and the badge turns green');
+    check(JSON.parse(cloud().data || '{}').level === 7 && await waitBadge(tv, 'synced'), 'back online the progress goes up (7) and the badge goes away (synced)');
 
     // the PC opens the game: the newest copy, whatever device it came from
     const pc = await newPage(browser, base, db, { desktop: true });
