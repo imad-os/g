@@ -291,7 +291,7 @@ var GameHost = (function () {
             var list = Input.pads(), out = [], k;
             for (k = 0; k < list.length; k++) out.push({ d: 'pad' + list[k].index, name: list[k].name, standard: list[k].standard, buttons: list[k].buttons, axes: list[k].axes,
                                                      brand: list[k].brand, model: list[k].model, layout: list[k].layout, vendor: list[k].vendor, product: list[k].product,
-                                                     i: list[k].index, map: padMapArr(list[k]) });
+                                                     i: list[k].index, map: padMapArr(list[k]), vib: list[k].vibrates ? 1 : 0 });
             var j = JSON.stringify(out);
             if (j !== padsSent) { padsSent = j; send('gp', { e: 'pads', list: out }); }
         }
@@ -413,6 +413,10 @@ var GameHost = (function () {
                         var it = d.items[i];
                         if (it && /^[a-z0-9_-]{1,24}$/i.test(it.id) && typeof it.label === 'string') items.push({ id: 'app:' + it.id, label: it.label.slice(0, 40) });
                     }
+                    break;
+                case 'vib':                                                    // MyPC.gamepad.vibrate (API 31): only while the app runs, never under My PC's menu
+                    var vm = /^pad(\d{1,2})$/.exec(String(d.d));
+                    if (mine(e) && state === 'running' && vm) Input.vibrate(+vm[1], d.s, d.w, d.ms);
                     break;
                 case 'save': {
                     if (!mine(e) || typeof d.key !== 'string') break;          // a page the frame went on to (another site) cannot write the app's saves

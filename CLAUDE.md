@@ -658,6 +658,9 @@
   over 0.5 s is Edge's, arrows / Esc sent together with the D-pad / B count once (`MIRROR_ON`), pad stick + A + B ignored while Edge's pointer moves
   (`pointing`), Edge's key codes 195-214 only when no pad is seen. B with the pointer = browser Back = one kept history step (`guard`) -> `Input.systemBack()`.
   Names of the console's own buttons (View, Menu ☰) are allowed only in the Xbox texts. **Not proven on a real Xbox.** Tests: `MYPC_ONLY=xbox` (section 67).
+- **Vibration for apps (owner request 2026-12-22, Xbox; build 221, SDK API 31)**: `MyPC.gamepad.vibrate(strong, weak, ms, dev)` / `vibrates(dev)`: the
+  SDK posts `vib`, `game-host.js` plays it with `Input.vibrate` (Gamepad API `vibrationActuator`, at most 1 s) only while the app runs, so
+  "Read the controllers directly" stays blocked by default (owner decision 2026-11-13). Not proven on a real Xbox. Tests: `MYPC_ONLY=vibrate` (section 68).
 - **Uploads (audit 2, build 220)**: `Accounts` keeps a part in `arc_dev_acct_parts` until the server answered (a page change cuts requests); never
   take it off before. Only a 400 / 401 of the token server signs a player out. A bridge that
   asks a permission first checks after the answer that the app still wants it (`micRun`: `mic !== mine` = `cancelled`). Tests: `MYPC_ONLY=cutsave` (section 66).

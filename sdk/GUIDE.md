@@ -433,7 +433,16 @@ MyPC.gamepad.axis(2, 'pad0');      // right stick x; apply your own dead zone (a
 MyPC.gamepad.name(3);              // 'Y' (the standard position name: 3 = top)
 MyPC.gamepad.label(0, 'pad0');     // 'A' on a Switch Pro or Xbox pad, '✕' on a PlayStation pad: the name PRINTED on that pad (API 20)
 MyPC.gamepad.pads();               // the connected controllers
+MyPC.gamepad.vibrate(0.8, 0.4, 200, 'pad0');   // vibration (API 31): the strong and the weak motor 0..1, ms (at most 1000), which pad
 ```
+
+**Vibration** (API level 31, My PC build 221): `MyPC.gamepad.vibrate(strong, weak, ms, dev)` makes the controller vibrate for a moment
+(without `dev`: the last one used). My PC does it for your app, so it works while "Read the controllers directly" is blocked. It answers
+`true`, or `false` when nothing vibrates: no motors, a browser without it, the phone controller, or your app is paused.
+`MyPC.gamepad.vibrates(dev)` (also `vibrates` in `pads()`) says beforehand if a controller can. A new call replaces the one playing;
+`vibrate(0, 0, 0)` stops it. Rules: short and rare (a hit, a crash, a shot: 50 to 400 ms), one call per event and never one per
+frame, never the only sign of something (most players have none), and **a Vibration on / off choice in your settings**, shown only when
+a controller can vibrate. On an older My PC the function does not exist: `if (MyPC.gamepad.vibrate) ...`.
 
 **Show the names printed on the player's controller** (API level 20). In My PC **button 0 is the button labelled A on every
 controller** (OK / jump), 1 is B (back / run), 2 is X, 3 is Y (owner decision 2026-11-11). An Xbox or PlayStation pad gives

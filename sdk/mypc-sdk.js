@@ -42,7 +42,7 @@
 var MyPC = (function () {
     'use strict';
 
-    var VERSION = 1, API = 30, HELLO_WAIT = 1200;
+    var VERSION = 1, API = 31, HELLO_WAIT = 1200;
     var handlers = {}, info = null, data = {}, started = false, destroyed = false, isReady = false;
     var hosted = false, hostWin = null, hostOrigin = '*', helloTimer = 0;
     var down = {};                       // action -> number of keys / buttons holding it
@@ -1704,6 +1704,20 @@ var MyPC = (function () {
         function release() {                                   // My PC's menu opened, the app lost focus: every held button is let go
             for (var dev in st) { var s = st[dev]; for (var i = 0; i < 32; i++) if (s.p[i] || s.v[i]) button(dev, i, false, 0); for (i = 0; i < 8; i++) s.a[i] = 0; }
         }
+        // vibration (API 31): My PC does it (the app cannot reach the controller); standalone the page does
+        function vibrates(dev) { for (var i = 0; i < list.length; i++) if (list[i].dev === (dev || last || (list[0] && list[0].dev))) return !!list[i].vibrates; return false; }
+        function vibrate(strong, weak, ms, dev) {
+            dev = dev || last || (list[0] && list[0].dev);
+            if (frozen || standalonePaused || destroyed || !vibrates(dev)) return false;
+            strong = Math.max(0, Math.min(1, +strong || 0)); weak = Math.max(0, Math.min(1, +weak || 0)); ms = Math.max(0, Math.min(1000, +ms || 0));
+            if (viaShell()) { post('vib', { d: dev, s: strong, w: weak, ms: ms }); return true; }
+            try {
+                var a = navigator.getGamepads()[+dev.slice(3)].vibrationActuator, r = !ms || (!strong && !weak) ? a.reset && a.reset()
+                    : a.playEffect('dual-rumble', { startDelay: 0, duration: ms, strongMagnitude: strong, weakMagnitude: weak });
+                if (r && r.catch) r.catch(function () {});
+                return true;
+            } catch (e) { return false; }
+        }
         function setPads(l) {
             list = []; var keep = {};
             for (var i = 0; l && i < l.length; i++) {
@@ -1712,7 +1726,7 @@ var MyPC = (function () {
                 inf.standard = !!o.standard;
                 if (inf.vendor && MODELS[inf.vendor + ':' + inf.product]) inf.fix = MODELS[inf.vendor + ':' + inf.product][2] || null;
                 if (typeof o.i === 'number') { if (o.map && o.map.length) padMaps[o.i] = o.map.slice(); else delete padMaps[o.i]; }
-                list.push({ dev: o.d, name: o.name, standard: !!o.standard, buttons: o.buttons, axes: o.axes, brand: inf.brand, model: inf.model, layout: inf.layout, vendor: inf.vendor, product: inf.product });
+                list.push({ dev: o.d, name: o.name, standard: !!o.standard, buttons: o.buttons, axes: o.axes, brand: inf.brand, model: inf.model, layout: inf.layout, vendor: inf.vendor, product: inf.product, vibrates: !!o.vib });
                 pad(o.d).standard = !!o.standard; pad(o.d).info = inf; keep[o.d] = 1;
             }
             for (var d in st) if (!keep[d]) delete st[d];
@@ -1755,7 +1769,7 @@ var MyPC = (function () {
         function standalonePads() {
             var ps; try { ps = navigator.getGamepads ? navigator.getGamepads() : []; } catch (e) { ps = []; }
             var l = [];
-            for (var i = 0; i < ps.length; i++) if (ps[i] && ps[i].connected) l.push({ d: 'pad' + ps[i].index, name: cleanName(ps[i].id), id: ps[i].id, standard: ps[i].mapping === 'standard', buttons: ps[i].buttons.length, axes: ps[i].axes.length });
+            for (var i = 0; i < ps.length; i++) if (ps[i] && ps[i].connected) l.push({ d: 'pad' + ps[i].index, name: cleanName(ps[i].id), id: ps[i].id, standard: ps[i].mapping === 'standard', buttons: ps[i].buttons.length, axes: ps[i].axes.length, vib: ps[i].vibrationActuator && ps[i].vibrationActuator.playEffect ? 1 : 0 });
             setPads(l);
             if (!raf && l.length && !destroyed) raf = requestAnimationFrame(poll);
         }
@@ -1772,6 +1786,8 @@ var MyPC = (function () {
             pads: function () { return list.slice(); },
             name: nameOf,
             label: labelOf,
+            vibrate: vibrate,
+            vibrates: vibrates,
             _message: function (d) {
                 if (!d) return;
                 if (d.e === 'b') button(String(d.d), +d.i, !!d.p, +d.v || 0);
@@ -2674,7 +2690,7 @@ var MyPC = (function () {
 
     var pub = {
         version: VERSION,
-        apiLevel: API,                   // 3 added MyPC.multiplayer, 4 MyPC.pad and the pad option of init(), 7 MyPC.bluetooth, 8 MyPC.sensors, 9 MyPC.gamepad, 10 MyPC.net / ai / mic, 11 error reports (MyPC.report), 12 MyPC.notify + MyPC.launch, 13 MyPC.text, 14 MyPC.drive, 15 no input while paused, 16 MyPC.usb + MyPC.copy, 17 MyPC.video + MyPC.back + init keys + MyPC.text.keyboard, 18 every button to the app: onInput returning false for 'cancel' = nothing to close (My PC's menu), 19 MyPC.buttons (init keys 'buttons': the remote's buttons by name), 22 MyPC.bug (a bug report with a log and a screenshot), 23 the USB copy for when the internet fails (MyPC.offline, fetch() from the drive), 24 MyPC.stt (speech to text), 25 MyPC.open (a picture / video / song in MyPhotos / MyVideos / MyMusic) + MyPC.usb.remove, 26 MyPC.open over the app (no reload, init uses, the from zoom), 27 MyPC.music (MyMusic's playlists and radio favourites, played under the app, JSON only), 28 MyPC.files (the app's own folder MyPC/Data/<id> on a USB drive, seen as "/") (the protocol version above stays 1: older apps and shells keep working)
+        apiLevel: API,                   // 3 added MyPC.multiplayer, 4 MyPC.pad and the pad option of init(), 7 MyPC.bluetooth, 8 MyPC.sensors, 9 MyPC.gamepad, 10 MyPC.net / ai / mic, 11 error reports (MyPC.report), 12 MyPC.notify + MyPC.launch, 13 MyPC.text, 14 MyPC.drive, 15 no input while paused, 16 MyPC.usb + MyPC.copy, 17 MyPC.video + MyPC.back + init keys + MyPC.text.keyboard, 18 every button to the app: onInput returning false for 'cancel' = nothing to close (My PC's menu), 19 MyPC.buttons (init keys 'buttons': the remote's buttons by name), 22 MyPC.bug (a bug report with a log and a screenshot), 23 the USB copy for when the internet fails (MyPC.offline, fetch() from the drive), 24 MyPC.stt (speech to text), 25 MyPC.open (a picture / video / song in MyPhotos / MyVideos / MyMusic) + MyPC.usb.remove, 26 MyPC.open over the app (no reload, init uses, the from zoom), 27 MyPC.music (MyMusic's playlists and radio favourites, played under the app, JSON only), 28 MyPC.files (the app's own folder MyPC/Data/<id> on a USB drive, seen as "/"), 31 MyPC.gamepad.vibrate (the protocol version above stays 1: older apps and shells keep working)
         multiplayer: multiplayer,
         pad: pad,
         bluetooth: bluetooth,

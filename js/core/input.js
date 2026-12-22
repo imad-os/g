@@ -615,6 +615,23 @@ var Input = (function () {
         var n = String(id || '').replace(/^[0-9a-f]{4}-[0-9a-f]{4}-/i, '').replace(/\s*\([^()]*(?:vendor|product|standard gamepad|xinput)[^()]*\)\s*/ig, ' ').replace(/\s+/g, ' ').trim();
         return n || 'Gamepad';
     }
+    /* Vibration for installed apps (MyPC.gamepad.vibrate, API 31, build 221): the app never touches the controller, My PC does it. strong / weak:
+     * the two motors 0..1, ms up to 1000; 0 stops it. false = this controller or browser has no vibration (the Gamepad API's
+     * vibrationActuator: Chromium on a PC and Edge; a controller the TV reads may have none). */
+    function canVibrate(p) { return !!(p && p.connected && p.index < 100 && p.vibrationActuator && p.vibrationActuator.playEffect); }
+    function num(v, max) { v = +v; return v > 0 ? Math.min(max, v) : 0; }          // (NaN, Infinity from an app: 0 / the most)
+    function vibrate(index, strong, weak, ms) {
+        var p = null, list = getPads(), i, r;
+        for (i = 0; i < list.length; i++) if (list[i] && list[i].index === index) p = list[i];
+        if (!canVibrate(p)) return false;
+        strong = num(strong, 1); weak = num(weak, 1); ms = Math.round(num(ms, 1000));
+        try {
+            if (!ms || (!strong && !weak)) r = p.vibrationActuator.reset && p.vibrationActuator.reset();
+            else r = p.vibrationActuator.playEffect('dual-rumble', { startDelay: 0, duration: ms, strongMagnitude: strong, weakMagnitude: weak });
+            if (r && r.catch) r.catch(noop);
+        } catch (e) { return false; }
+        return true;
+    }
     // connected controllers, for Settings > Devices
     function padList() {
         var list = getPads(), out = [];
@@ -624,7 +641,7 @@ var Input = (function () {
             // brand, model and button layout (js/core/pad-info.js): the labels printed on THIS controller (a Switch Pro's A is button 1)
             var inf = window.PadInfo ? PadInfo.detect(p.id, p.mapping) : { brand: '', model: padName(p.id), layout: 'other', vendor: '', product: '', known: false, standard: p.mapping === 'standard' };
             out.push({ index: p.index, name: padName(p.id), id: p.id, standard: p.mapping === 'standard', buttons: p.buttons ? p.buttons.length : 0, axes: p.axes ? p.axes.length : 0,
-                       brand: inf.brand, model: inf.model, layout: inf.layout, vendor: inf.vendor, product: inf.product, known: inf.known, info: inf, active: p.index === activePad,
+                       brand: inf.brand, model: inf.model, layout: inf.layout, vendor: inf.vendor, product: inf.product, known: inf.known, info: inf, active: p.index === activePad, vibrates: canVibrate(p),
                        order: p.index < 100 ? faceInfo(p) : null });   // { key, auto, set: 'auto' | 'swap' | 'keep' | 'custom', swap, custom }: A B X Y read by letter -> put back in place
         }
         return out;
@@ -754,6 +771,7 @@ var Input = (function () {
         device: function () { return device; },
         padCount: function () { return pads; },
         pads: padList,                       // [{ index, name, id, standard, buttons, axes, brand, model, layout, vendor, product, known, info, active }]
+        vibrate: vibrate,                    // (index, strong 0..1, weak 0..1, ms): installed apps' MyPC.gamepad.vibrate
         activePad: function () { return activePad; },
         padMap: function (index) { var p = this.pad(index); return p ? faceMap(p) : null; },   // null or the standard -> real button index map
         setPadOrder: setPadOrder,            // (key, 'auto' | 'swap' | 'keep'): Control Panel > Gaming

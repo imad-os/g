@@ -405,6 +405,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'accounts') { await accountTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'vibrate') { await vibrateTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'xbox') { await xboxTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'cutsave') { await cutSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'multisave') { await multiSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4424,6 +4425,7 @@ async function main() {
     await quitSaveTests(browser, base);
     await cutSaveTests(browser, base);
     await xboxTests(browser, base);
+    await vibrateTests(browser, base);
     await multiSaveTests(browser, base);
     await installedAppsTests(browser, base);
 
@@ -10751,6 +10753,67 @@ async function xboxTests(browser, base) {
     const no = await pc.evaluate(() => ({ on: Xbox.on, icon: !!document.querySelector('[data-app="fullscreen"]'), shell: !!window.MYPC_SHELL, frame: !!document.getElementById('mypc-frame'), apk: !!document.querySelector('[data-app="getapp"]') }));
     check(!no.on && !no.icon && !no.shell && !no.frame && no.apk, 'a computer: no frame, no Full screen button, as before ' + JSON.stringify(no));
     await pc.context().close();
+}
+
+// 68. MyPC.gamepad.vibrate (API 31, build 221): My PC vibrates the controller for an app that cannot reach it. MYPC_ONLY=vibrate
+async function vibrateTests(browser, base) {
+    console.log('68. Vibration for apps: played by My PC while the app runs, never under its menu, bad numbers harmless, also standalone');
+    const APP = 'https://apps.example.test/vb/';
+    const doc = { id: 'vb', name: 'Vibes', description: 'x', url: APP, entry: APP + 'index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 0, config: {} };
+    const HTML = `<!doctype html><meta charset=utf-8><body style="background:#246"><script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>
+        MyPC.init({ onInit: function () { MyPC.ready(); }, onStart: function () {}, onPause: function () {}, onResume: function () {}, onDestroy: function () {} });
+    <\/script>`;
+    const pads = () => {
+        const mk = (i, id, motors) => {
+            const b = []; for (let k = 0; k < 17; k++) b.push({ pressed: false, value: 0 });
+            const p = { index: i, id: id, connected: true, mapping: 'standard', buttons: b, axes: [0, 0, 0, 0], timestamp: 1 };
+            if (motors) p.vibrationActuator = { type: 'dual-rumble', playEffect: (k, o) => { window.__vib.push([k, o.strongMagnitude, o.weakMagnitude, o.duration]); return Promise.reject(new Error('preempted')); }, reset: () => { window.__vib.push('reset'); return Promise.resolve('complete'); } };
+            return p;
+        };
+        window.__vib = [];
+        const list = [mk(0, 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', true), mk(1, 'Pro Controller (STANDARD GAMEPAD Vendor: 057e Product: 2009)', false)];
+        navigator.getGamepads = () => list;
+    };
+    const setup = async (pg) => {
+        await routeHosted(pg, { offline: true });
+        await pg.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+        await pg.context().route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: HTML }));
+        await pg.addInitScript(pads);
+        await pg.addInitScript((a) => { if (window.top !== window || !/^http:/.test(location.protocol)) return; localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: a.id, at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); }, doc);
+    };
+    const page = await newPage(browser, base, { apps: { vb: doc } });
+    await setup(page);
+    await page.goto(base + 'index.html?play=app-vb');
+    await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 });
+    const f = page.frames().find((x) => x.url().indexOf(APP) === 0);
+    await f.waitForFunction(() => window.MyPC && MyPC.info() && MyPC.gamepad.pads().length === 2, null, { timeout: 8000 });
+    const take = async () => { await page.waitForTimeout(150); return page.evaluate(() => JSON.stringify(window.__vib.splice(0))); };
+    await take();
+    let r = await f.evaluate(() => [MyPC.apiLevel >= 31, MyPC.gamepad.vibrates('pad0'), MyPC.gamepad.vibrates('pad1'), MyPC.gamepad.pads().map((p) => p.vibrates).join(), navigator.getGamepads().filter(Boolean).length]);
+    check(r[0] && r[1] === true && r[2] === false && r[3] === 'true,false' && r[4] === 0, 'the app knows which controller vibrates, and still cannot read them itself ' + JSON.stringify(r));
+    let ok = await f.evaluate(() => MyPC.gamepad.vibrate(0.8, 0.25, 200, 'pad0')), got = await take();
+    check(ok === true && got === '[["dual-rumble",0.8,0.25,200]]', 'vibrate() is played by My PC, once, as asked ' + got);
+    ok = await f.evaluate(() => MyPC.gamepad.vibrate(1, 1, 200, 'pad1')); got = await take();
+    check(ok === false && got === '[]', 'a controller without motors: false, nothing played');
+    await f.evaluate(() => { MyPC.gamepad.vibrate(9, -3, 60000, 'pad0'); MyPC.gamepad.vibrate(NaN, 'x', undefined, 'pad0'); }); got = await take();
+    check(got === '[["dual-rumble",1,0,1000],"reset"]', 'numbers out of range are cut (1 s at most), no numbers = stop ' + got);
+    await f.evaluate(() => { [{ d: 'pad0', s: 1e9, w: null, ms: 1e9 }, { d: 'pad9', s: 1, w: 1, ms: 100 }, { d: { a: 1 }, s: 1, w: 1, ms: 9 }, {}].forEach((m) => parent.postMessage({ mypc: 1, type: 'vib', data: m }, '*')); }); got = await take();
+    check(got === '[["dual-rumble",1,0,1000]]' && page.errors.length === 0, 'a message made by hand can do no more ' + got);
+    await tvMenu(page); await page.waitForFunction(() => GameHost.state() === 'paused');
+    ok = await f.evaluate(() => { const a = MyPC.gamepad.vibrate(1, 1, 200, 'pad0'); parent.postMessage({ mypc: 1, type: 'vib', data: { d: 'pad0', s: 1, w: 1, ms: 100 } }, '*'); return a; }); got = await take();
+    check(ok === false && got === '[]', 'under My PC\'s menu: nothing');
+    await page.evaluate(() => document.querySelector('#pause-items button').click()); await page.waitForFunction(() => GameHost.state() === 'running'); await page.waitForTimeout(200);
+    ok = await f.evaluate(() => MyPC.gamepad.vibrate(0.5, 0.5, 100, 'pad0')); got = await take();
+    check(ok === true && got === '[["dual-rumble",0.5,0.5,100]]', 'and again after Resume');
+    check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
+    await page.context().close();
+    // the app opened alone in a browser
+    const solo = await newPage(browser, base, {}, { desktop: true });
+    await setup(solo); await solo.goto(APP + 'index.html');
+    await solo.waitForFunction(() => window.MyPC && MyPC.info() && MyPC.gamepad.pads().length === 2, null, { timeout: 8000 });
+    r = await solo.evaluate(() => [MyPC.info().standalone, MyPC.gamepad.vibrate(0.8, 0.25, 200, 'pad0'), MyPC.gamepad.vibrate(1, 1, 1, 'pad1'), JSON.stringify(window.__vib)]);
+    check(r[0] && r[1] === true && r[2] === false && r[3] === '[["dual-rumble",0.8,0.25,200]]', 'standalone: the page plays it itself ' + JSON.stringify(r));
+    await solo.context().close();
 }
 
 // one game's progress on every device
