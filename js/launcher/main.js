@@ -47,7 +47,8 @@ var App = (function () {
             try { window.dispatchEvent(new Event('mypc-screen')); } catch (e) {}
         }
         // a phone shows the 1920x1080 screen at about a third of its size: bigger taskbar and desktop icons (css .compact)
-        de.classList.toggle('compact', !window.tizen && s < 0.6);
+        // (not on an Xbox: a big screen, whatever size Edge says the page has)
+        de.classList.toggle('compact', !window.tizen && !Xbox.on && s < 0.6);
         st.style.left = Math.max(0, (w - sw * s) / 2) + 'px';
         st.style.top = Math.max(0, (h - sh * s) / 2) + 'px';
     }
@@ -129,6 +130,7 @@ var App = (function () {
     function exitApp() {
         try { tizen.application.getCurrentApplication().exit(); return; } catch (e) {}
         try { if (window.MyPCNative && window.MyPCNative.exit) { window.MyPCNative.exit(); return; } } catch (e1) {}   // the Android app
+        if (Xbox.on) return Xbox.leave();                 // a page cannot close Edge there: out of full screen, and how to leave
         try { window.close(); } catch (e2) {}
     }
 
@@ -281,7 +283,7 @@ var App = (function () {
      * at every Quit (syncDue below). */
     function param(name) {
         var m = new RegExp('[?&]' + name + '=([^&#]*)').exec(location.search);
-        return m ? decodeURIComponent(m[1]) : null;
+        try { return m ? decodeURIComponent(m[1]) : null; } catch (e) { return null; }      // a cut link ("%2") must not stop My PC
     }
     // absolute URL of this page (relative URLs would follow the hosted copy's <base href>)
     function page(query) { return location.href.split(/[?#]/)[0] + query; }
@@ -562,6 +564,7 @@ var App = (function () {
             AppBoot.ready();
             try { localStorage.setItem('boot_lang', I18n.lang()); } catch (eL) {}   // the start screen's language next time (js/boot/loader.js)
             Welcome.afterBoot();
+            Xbox.padHint();                            // an Xbox whose controller still moves Edge's pointer (js/core/xbox.js)
             Updater.background();                      // built-in copy because the server was slow at start: fetch the update now
             if (typeof BootCache !== 'undefined') BootCache.auto();   // keep this build on the TV / USB drive for weak-network starts
             Updater.watch();                           // a new build published while My PC stays open: downloaded, starts when idle

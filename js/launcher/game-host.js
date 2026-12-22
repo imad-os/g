@@ -64,6 +64,7 @@ var GameHost = (function () {
     function watchFrame(win) {
         function onErr(e) { var er = e.error; report({ kind: 'error', msg: e.message || String(er), stack: er && er.stack, src: e.filename ? String(e.filename).replace(/^.*\/games\//, 'games/') + ':' + e.lineno + ':' + e.colno : '' }); }
         function onRej(e) { var er = e.reason; report({ kind: 'rejection', msg: 'Unhandled promise: ' + (er && er.message || String(er)), stack: er && er.stack }); }
+        if (Xbox.on) Xbox.claim(win);              // Edge on an Xbox: the controller is this page's, not the mouse pointer's
         try { win.addEventListener('error', onErr); win.addEventListener('unhandledrejection', onRej); } catch (e) {}
     }
 
@@ -232,6 +233,13 @@ var GameHost = (function () {
     /* ---------- installed apps (My PC SDK, sandboxed iframe on their own origin) ---------- */
 
     var SAVE_QUOTA = 64 * 1024;     // saved data per installed app
+    var lostTold = false;
+    function saveLost(why) {
+        if (lostTold) return;
+        lostTold = true;
+        report({ kind: 'error', msg: why });
+        Notify.show({ id: 'net-save', kind: 'err', title: I18n.t('saveLostTitle'), text: I18n.t('saveLostText').replace('%s', title()) });
+    }
     var QUIT_MS = 3000, QUIT_OLD_MS = 400;     // Quit: how long an app may take to save (it answers 'bye'); an app that cannot answer
 
     function originOf(u) { var a = document.createElement('a'); a.href = u; return a.protocol + '//' + a.host; }
@@ -411,8 +419,10 @@ var GameHost = (function () {
                     var all = Store.get('game_' + id + '_data', {});
                     all[String(d.key)] = d.value;
                     var json = JSON.stringify(all);
-                    if (json.length <= SAVE_QUOTA) {
-                        Store.set('game_' + id + '_data', all);
+                    // a save that cannot be kept says so once, to the player and to the app's developer (Manager > Errors)
+                    if (json.length > SAVE_QUOTA || !Store.set('game_' + id + '_data', all)) {
+                        saveLost(json.length > SAVE_QUOTA ? 'MyPC.save over ' + SAVE_QUOTA / 1024 + ' KB (' + json.length + ' characters, key "' + String(d.key).slice(0, 60) + '"): not kept' : 'MyPC.save: no space left on this device');
+                    } else {
                         if (typeof SaveLog !== 'undefined') SaveLog.add(id, 'save', d.key, json.length);   // Control Panel > Installed apps
                     }
                     break;
@@ -609,6 +619,7 @@ var GameHost = (function () {
         screenSaver(false);
         $('game-layer').setAttribute('aria-label', title());
         $('game-layer').focus();
+        Xbox.gameHint();        // an Xbox: "Hold the View button to open My PC's menu", the first times
         try { api.start(); } catch (e) { report({ kind: 'start', msg: 'start() threw: ' + (e && e.message || e), stack: e && e.stack, stage: 'loading' }); fail('start: ' + e); }
     }
 

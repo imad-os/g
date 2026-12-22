@@ -321,7 +321,7 @@ function forecastBody(temp) {
 // opts.phone: a touch phone (no Tizen mock); opts.viewport; opts.touch: touch screen without the phone flags (a desktop with a touch screen)
 async function newPage(browser, base, db, opts) {
     opts = opts || {};
-    const ctx = await browser.newContext(Object.assign(opts.phone ? { viewport: opts.viewport || { width: 844, height: 390 }, isMobile: true, hasTouch: true } : { viewport: { width: 1280, height: 720 }, hasTouch: !!opts.touch }, opts.tz ? { timezoneId: opts.tz } : {}));
+    const ctx = await browser.newContext(Object.assign(opts.ua ? { userAgent: opts.ua } : {}, opts.phone ? { viewport: opts.viewport || { width: 844, height: 390 }, isMobile: true, hasTouch: true } : { viewport: opts.viewport || { width: 1280, height: 720 }, hasTouch: !!opts.touch }, opts.tz ? { timezoneId: opts.tz } : {}));
     if (!opts.phone && !opts.desktop) await ctx.addInitScript(TIZEN_MOCK);
     db = db || {};
     await fakeFirestore(ctx, db);
@@ -405,6 +405,8 @@ async function main() {
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'accounts') { await accountTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'xbox') { await xboxTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'cutsave') { await cutSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'multisave') { await multiSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'quitsave') { await quitSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'installed') { await installedAppsTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -1856,6 +1858,11 @@ async function main() {
         check(await where() === 'page', 'a click gives the page the keyboard (and My PC does not take it away)');
         await pad(16);                                                       // Guide button on a gamepad
         check(await where() === 'toolbar', 'Guide on a gamepad gets out of the page');
+        await page.waitForTimeout(700);
+        check(await where() === 'toolbar', 'and the page, which calls focus() every 300 ms, does not take the keyboard back');
+        await page.mouse.move(600, 420); await page.mouse.move(640, 400); await page.mouse.click(640, 400); await page.waitForTimeout(250);
+        check(await where() === 'page', 'the pointer over the page and a click give it back');
+        await pad(16);
         await page.evaluate(() => document.querySelector('.br-bar [aria-label^="Switch"]').click());
         check(await page.evaluate(() => Store.get('br_native') === false && document.querySelector('.br-frame').style.pointerEvents === 'none'), 'the toolbar button switches back to remote mode');
         await page.evaluate(() => Win.close());
@@ -4415,6 +4422,8 @@ async function main() {
     await clockTests(browser, base);
     await auditTests(browser, base);
     await quitSaveTests(browser, base);
+    await cutSaveTests(browser, base);
+    await xboxTests(browser, base);
     await multiSaveTests(browser, base);
     await installedAppsTests(browser, base);
 
@@ -10522,6 +10531,229 @@ async function quitSaveTests(browser, base) {
     await p2.context().close();
 }
 
+// 66. An upload cut by a page change (audit 2, build 220): what changed here was taken off the "to upload" list BEFORE the answer came, so
+// opening or leaving a game at that moment lost the mark, and another device's older copy could replace the progress. MYPC_ONLY=cutsave.
+async function cutSaveTests(browser, base) {
+    console.log('66. account sync: an upload cut by a page change is sent again; a busy server does not sign the player out');
+    const db = {}, page = await newPage(browser, base, db);
+    await page.goto(base + 'index.html');
+    await page.waitForSelector('#desk-icons .dicon');
+    await page.evaluate(() => new Promise((r) => Accounts.signUp('cutter', 'Secret#1', Profiles.current().id, r)));
+    const cloud = () => { const p = Object.values(db.players)[0]; return (p && p.data && p.data.blocks) || {}; };
+    // the server never answers this one: the page changes while it waits
+    let hang = true, hung = 0;
+    await page.context().route(/firestore\.googleapis\.com\/.*\/players\//, (r) => { if (hang && r.request().method() === 'PATCH') { hung++; return; } return r.fallback(); });
+    await page.evaluate(() => { Store.set('game_blocks_best', 777); Accounts.flush(Profiles.current().id, 0); });
+    for (let i = 0; i < 50 && !hung; i++) await page.waitForTimeout(100);
+    await page.goto(base + 'index.html?from=blocks');
+    await page.waitForSelector('#desk-icons .dicon');
+    const mark = await page.evaluate(() => Accounts.gameStates(Profiles.current().id).blocks);
+    check(hung === 1 && cloud().best === undefined, 'the page changed while the progress was on its way (nothing arrived)');
+    check(mark === 'pending' || mark === 'syncing', 'the game is still marked "not uploaded yet" after the page change: ' + mark);
+    hang = false;
+    await page.evaluate(() => new Promise((r) => Accounts.flush(Profiles.current().id, 8000, r)));
+    check(cloud().best === '777', 'the next upload sends it: ' + JSON.stringify(cloud()));
+    check(await page.evaluate(() => Accounts.gameStates(Profiles.current().id).blocks) === 'synced', 'and then it is marked saved online');
+    // saved again while the first upload is on its way: the second value goes up too
+    await page.evaluate(() => { const pid = Profiles.current().id; Store.set('game_blocks_best', 800); const p = new Promise((r) => Accounts.flush(pid, 8000, r)); return new Promise((r) => setTimeout(() => { Store.set('game_blocks_best', 801); p.then(r); }, 30)); });
+    await page.evaluate(() => new Promise((r) => Accounts.flush(Profiles.current().id, 8000, r)));
+    check(cloud().best === '801', 'a save made during an upload is not lost: ' + JSON.stringify(cloud()));
+    // Google answers "too many requests" to the token refresh: still signed in, tried again later
+    let busy = 0;
+    await page.context().route('https://securetoken.googleapis.com/**', (r) => { busy++; return r.fulfill({ status: 429, contentType: 'application/json', headers: { 'Access-Control-Allow-Origin': '*' }, body: JSON.stringify({ error: { code: 429, message: 'QUOTA_EXCEEDED' } }) }); });
+    await page.reload();
+    await page.waitForSelector('#desk-icons .dicon');
+    const still = await page.evaluate(() => new Promise((r) => Accounts.token(Profiles.current().id, (e) => r([e, Accounts.signedIn(Profiles.current().id)]))));
+    check(busy > 0 && still[1] === true && still[0] === 'offline', 'a busy sign-in server does not sign the player out: ' + JSON.stringify(still));
+    // a cut link must not stop My PC
+    await page.goto(base + 'index.html?from=%E0%A4');
+    check(await page.waitForSelector('#desk-icons .dicon', { timeout: 15000 }).then(() => true, () => false), 'a cut address ("?from=%E0%A4") still opens the desktop');
+    await page.context().close();
+
+    // an app that saves more than its 64 KB: the last good save stays, the player and the developer are told once
+    const APP = 'https://apps.example.test/big/', doc = { id: 'big', name: 'Big save', description: 'x', url: APP, entry: APP + 'index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 0, config: {} };
+    const db2 = { apps: { big: doc } }, pg = await newPage(browser, base, db2);
+    await pg.context().route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: `<!doctype html><meta charset=utf-8><body><script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>MyPC.init({ onInit: function () { MyPC.ready(); } });<\/script>` }));
+    await pg.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    await pg.addInitScript((a) => { if (window.top === window && !localStorage.getItem('arc_dev_installed')) { localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: a.id, at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); } }, doc);
+    await pg.goto(base + 'index.html?play=app-big');
+    await pg.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 });
+    const f = pg.frames().find((x) => x.url().indexOf(APP) === 0);
+    await f.evaluate(() => { MyPC.save('level', 3); });
+    await pg.waitForTimeout(300);
+    check(await pg.evaluate(() => Store.get('game_app-big_data', {}).level) === 3 && !await pg.evaluate(() => /Progress not saved/.test(document.getElementById('toast').textContent)), 'a normal save is kept, no card');
+    await f.evaluate(() => { MyPC.save('huge', 'x'.repeat(70000)); MyPC.save('huge', 'y'.repeat(70000)); });
+    await pg.waitForTimeout(400);
+    const big = await pg.evaluate(() => ({ d: Object.keys(Store.get('game_app-big_data', {})), cards: [...document.querySelectorAll('#toast > *')].filter((c) => /Progress not saved/.test(c.textContent)).length, text: document.getElementById('toast').textContent }));
+    check(big.d.join() === 'level' && big.cards === 1 && /Big save could not save/.test(big.text), 'over 64 KB: the last good save stays and one card says so: ' + JSON.stringify(big).slice(0, 200));
+
+    // press-to-talk the first time: the button is let go while My PC still asks "Allow the microphone?"
+    await pg.evaluate(() => { window.__mic = { on: 0, starts: 0 }; Mic.supported = () => true; Mic.start = (o, ev, cb) => { __mic.on = 1; __mic.starts++; setTimeout(() => cb(null, { type: 'audio/wav' }), 20); }; Mic.stop = (cb) => { __mic.on = 0; cb(null, {}); }; Mic.cancel = () => { __mic.on = 0; }; });
+    await f.evaluate(() => { window.__m = 'waiting'; MyPC.mic.start({}).then(() => { __m = 'started'; }, (e) => { __m = e.code; }); });
+    await pg.waitForFunction(() => App.dialogOpen ? App.dialogOpen() : /microphone/i.test(document.body.innerText), null, { timeout: 5000 });
+    await f.evaluate(() => { MyPC.mic.cancel(); });
+    await pg.waitForTimeout(200);
+    await pg.evaluate(() => { [...document.querySelectorAll('button')].find((b) => b.offsetParent && b.textContent.trim() === I18n.t('permAllow')).click(); });
+    await pg.waitForTimeout(500);
+    const mic = { app: await f.evaluate(() => __m), my: await pg.evaluate(() => ({ on: __mic.on, dot: !!document.querySelector('.mic-on') })) };
+    check(mic.my.on === 0 && mic.app === 'cancelled', 'let go before "Allow": the microphone never starts ' + JSON.stringify(mic));
+    await f.evaluate(() => { MyPC.mic.start({}).then(() => { __m = 'started'; }, (e) => { __m = e.code; }); });
+    await pg.waitForTimeout(400);
+    check(await f.evaluate(() => __m) === 'started' && await pg.evaluate(() => __mic.on === 1 && !!document.querySelector('.mic-on')), 'the next press records, with the red microphone sign');
+
+    // an app opened from its USB copy: a picture whose name ends like another one's
+    const css = await pg.evaluate(() => new Promise((r) => {
+        const files = { 'index.html': '<!doctype html><html><head><link rel="stylesheet" href="css/a.css"></head><body><img alt="a.png" src="a.png"></body></html>', 'css/a.css': '.a{background:url(a.png)} .b{background:url("big-a.png")} .c{background:url(a.png)} .d{background:url(https://x.test/a.png)}', 'css/a.png': 'AAA', 'css/big-a.png': 'BBB', 'a.png': 'CCC' }, was = AppUsb.readFile;
+        AppUsb.readFile = (c, rel, cb) => files[rel] ? cb(null, new TextEncoder().encode(files[rel]).buffer) : cb({ code: 'missing' });
+        UsbPage.build({ entry: 'index.html' }, (e, html) => { AppUsb.readFile = was; r({ css: (/<style>([^]*?)<\/style>/.exec(html) || [])[1], img: (/<img[^>]*>/.exec(html.split('<body>')[1]) || [])[0] }); });
+    }));
+    const D = (s) => 'data:image/png;base64,' + Buffer.from(s).toString('base64');
+    check(css.css === `.a{background:url(${D('AAA')})} .b{background:url("${D('BBB')}")} .c{background:url(${D('AAA')})} .d{background:url(https://x.test/a.png)}`, 'USB copy: every url() of a stylesheet gets its own file ' + css.css);
+    check(css.img === `<img alt="a.png" src="${D('CCC')}">`, 'USB copy: only the src of an <img> is replaced ' + css.img);
+    await pg.context().close();
+}
+
+// 67. My PC on an Xbox (Microsoft Edge), build 220: js/boot/xbox-frame.js + js/core/xbox.js + input.js. A made-up console: Edge's user agent, a page
+// of 960 x 540, controllers given to every frame. Not proven on a real Xbox. MYPC_ONLY=xbox (MYPC_SHOTS=<folder> saves screenshots).
+async function xboxTests(browser, base) {
+    console.log('67. Xbox (Edge): Full screen on the home screen and kept over a game, the controller, B as the browser\'s Back, Edge\'s pointer');
+    const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; Xbox; Xbox One) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edge/44.18363.8131';
+    const pads = () => {
+        Object.defineProperty(Navigator.prototype, 'gamepadInputEmulation', { configurable: true, writable: true, value: 'mouse' });
+        if (window.top === window) {
+            window.__pads = [];
+            window.__plug = () => { const b = []; for (let k = 0; k < 17; k++) b.push({ pressed: false, value: 0 }); window.__pads = [{ index: 0, id: 'Xbox One Game Controller (STANDARD GAMEPAD Vendor: 045e Product: 02ff)', connected: true, mapping: 'standard', buttons: b, axes: [0, 0, 0, 0] }]; };
+            window.__gp = (i, v) => { const b = window.__pads[0].buttons[i]; b.value = v; b.pressed = v > 0.5; };
+            window.__ax = (x, y) => { window.__pads[0].axes[0] = x; window.__pads[0].axes[1] = y; };
+        }
+        navigator.getGamepads = () => { try { return window.top.__pads || []; } catch (e) { return []; } };
+    };
+    const open = async (url) => {
+        const page = await newPage(browser, base, {}, { desktop: true, ua: UA, viewport: { width: 960, height: 540 } });
+        await page.addInitScript(pads);
+        await page.goto('about:blank');
+        await page.goto(base + 'index.html' + (url || ''));
+        page.in = () => page.frames().find((f) => f.parentFrame() === page.mainFrame());
+        for (let i = 0; i < 50 && !page.in(); i++) await page.waitForTimeout(100);
+        await page.in().waitForSelector('#desk-icons .dicon', { timeout: 20000 });
+        return page;
+    };
+    const page = await open('?sendto=zz'), F = page.in;
+    const shot = async (n) => { if (process.env.MYPC_SHOTS) await page.screenshot({ path: path.join(process.env.MYPC_SHOTS, 'xbox-' + n + '.png') }); };
+    const tap = async (i, ms) => { await page.evaluate((k) => __gp(k, 1), i); await page.waitForTimeout(ms || 90); await page.evaluate((k) => __gp(k, 0), i); await page.waitForTimeout(120); };
+    const focusApp = () => F().evaluate(() => document.activeElement.getAttribute('data-app') || document.activeElement.getAttribute('data-game') || document.activeElement.id);
+    const st = () => F().evaluate(() => ({ s: GameHost.state(), full: Xbox.isFull(), label: (document.querySelector('[data-app="fullscreen"]') || {}).textContent }));
+
+    const o = await F().evaluate(() => ({ on: Xbox.on, first: document.querySelector('#desk-icons .dicon').getAttribute('data-app'), label: document.querySelector('#desk-icons .dicon').textContent, focus: document.activeElement.getAttribute('data-app'), apk: !!document.querySelector('[data-app="getapp"]'), pad: !!document.querySelector('[data-app="gamepad"]'), kind: Device.kind(), model: Device.model(), compact: document.documentElement.classList.contains('compact'), emu: navigator.gamepadInputEmulation }));
+    check(o.on && o.first === 'fullscreen' && o.label === 'Full screen' && o.focus === 'fullscreen', 'the home screen has a Full screen button, first and focused ' + JSON.stringify(o));
+    check(!o.apk && !o.pad && o.kind === 'xbox' && o.model === 'Xbox' && !o.compact, 'no Android app link, no phone controller app, the device is an Xbox, the TV layout (not the phone one) at 960 x 540');
+    check(o.emu === 'gamepad' && await page.evaluate(() => navigator.gamepadInputEmulation) === 'gamepad', 'the controller is asked for the page, not for the mouse pointer');
+    check(new URL(page.url()).search === '' && /sendto=zz/.test(F().url()), 'the address\'s query goes to My PC once: ' + F().url());
+    await F().waitForFunction(() => /Use game controls/.test(document.getElementById('toast').textContent), null, { timeout: 8000 });
+    check(true, 'no controller yet: a card says how to give it to My PC');
+    await shot('home');
+    await page.evaluate(() => __plug());
+    await F().waitForFunction(() => Input.padCount() === 1 && !/Use game controls/.test(document.getElementById('toast').textContent), null, { timeout: 5000 });
+    check(true, 'the card goes once a controller is there');
+
+    // the controller: D-pad (Edge also sends it as an arrow key), A opens once, B closes, View held = Start, Menu held = Edge's own
+    await page.evaluate(() => __gp(13, 1)); await page.keyboard.press('ArrowDown'); await page.waitForTimeout(90); await page.evaluate(() => __gp(13, 0)); await page.waitForTimeout(220);
+    check(await focusApp() === 'explorer', 'one D-pad press that also comes as an arrow key moves once: ' + await focusApp());
+    await tap(0); await page.waitForTimeout(250);
+    check(await F().evaluate(() => Win.current()) === 'explorer', 'A opens');
+    await tap(1); await page.waitForTimeout(400);
+    check(!await F().evaluate(() => Win.isOpen()) && await focusApp() === 'explorer', 'B closes and goes back to the icon');
+    await tap(8, 850);
+    check(await F().evaluate(() => Desktop.startOpen()), 'View held opens Start (the Xbox button never reaches a web page)');
+    await tap(8, 850);
+    check(!await F().evaluate(() => Desktop.startOpen()), 'and closes it');
+    check(await focusApp() === 'tb-start', 'the focus is on the Start button, as on the TV');
+    await F().evaluate(() => Focus.focus(document.querySelector('[data-app="explorer"]')));
+    await tap(12); check(await focusApp() === 'fullscreen', 'up: back on Full screen');
+
+    // refused by Edge: a card, then the next real click does it
+    await page.evaluate(() => { const E = Element.prototype; window.__rfs = E.requestFullscreen; E.requestFullscreen = () => Promise.reject(new TypeError('gesture')); });
+    await tap(0); await page.waitForTimeout(300);
+    const ref = await F().evaluate(() => ({ t: document.getElementById('toast').textContent, armed: Xbox._armed(), full: Xbox.isFull() }));
+    check(/Edge wants a click/.test(ref.t) && ref.armed && !ref.full, 'full screen refused to the controller: a card says what to do');
+    await shot('refused');
+    await page.evaluate(() => { Element.prototype.requestFullscreen = window.__rfs; });
+    await page.mouse.click(450, 250); await page.waitForTimeout(500);        // an empty place of the desktop (not a card)
+    let s = await st();
+    check(s.full && s.label === 'Exit full screen' && !await F().evaluate(() => Xbox._armed()), 'the next click anywhere goes full screen, the button now says Exit full screen ' + JSON.stringify(s));
+    check(!await F().evaluate(() => /Edge wants a click/.test([...document.querySelectorAll('#toast .in')].map((x) => x.textContent).join())), 'the card goes');
+    await F().evaluate(() => { Notify.clear(); Focus.focus(document.querySelector('[data-app="fullscreen"]')); });
+    await page.keyboard.press('Enter'); await page.waitForTimeout(400);
+    check(!(await st()).full, 'the same button leaves full screen');
+    await page.keyboard.press('Enter'); await page.waitForTimeout(500);
+    check((await st()).full && await focusApp() === 'fullscreen', 'and enters it again, the focus stays on it');
+    await shot('full');
+
+    // a game: another page, still full screen
+    await F().evaluate(() => document.querySelector('[data-game="blocks"]').click());
+    const run = () => F().waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 });
+    await run();
+    s = await st();
+    check(s.full && /play=blocks/.test(F().url()), 'the game opened and full screen stayed on ' + JSON.stringify(s));
+    check(await F().evaluate(() => document.querySelector('iframe').contentWindow.navigator.gamepadInputEmulation) === 'gamepad', 'the game\'s own page gets the controller too');
+    check(/Hold the View button/.test(await F().evaluate(() => document.getElementById('toast').textContent)), 'the first time a hint says how to open My PC\'s menu');
+    await shot('game');
+    await page.waitForTimeout(1700);                                              // the pads are found again on the new page
+    await tap(8); check((await st()).s === 'running', 'a short View press is the game\'s');
+    await tap(1); await page.waitForTimeout(150); check((await st()).s === 'running', 'B stays the game\'s');
+    await tap(8, 850); check((await st()).s === 'paused', 'View held opens My PC\'s menu over the game');
+    await page.waitForTimeout(650); await tap(1); await page.waitForTimeout(150); check((await st()).s === 'running', 'B resumes');
+    // Edge's pointer: B = the browser's Back
+    await F().waitForFunction(() => Xbox._guarded(), null, { timeout: 4000 });
+    await page.waitForTimeout(700);
+    await page.evaluate(() => history.back()); await page.waitForTimeout(500);
+    s = await st();
+    check(s.s === 'paused' && s.full && /play=blocks/.test(F().url()), 'the browser\'s Back does not close the game: My PC\'s menu ' + JSON.stringify(s));
+    await shot('menu');
+    check(await F().evaluate(() => Xbox._guarded()), 'and it is ready for the next one');
+    await F().evaluate(() => { const b = document.querySelectorAll('#pause-items button'); b[b.length - 1].click(); });
+    await F().waitForFunction(() => /from=blocks/.test(location.search) && document.querySelector('#desk-icons .dicon'), null, { timeout: 15000 });
+    await page.waitForTimeout(600);
+    s = await st();
+    check(s.full && s.label === 'Exit full screen' && await focusApp() === 'blocks', 'Quit: the desktop again, still full screen, on the game\'s icon ' + JSON.stringify(s));
+
+    // Edge's pointer moved by the stick: the focus does not move too; without mouse events the stick is My PC's again
+    await page.waitForTimeout(1700);
+    await F().evaluate(() => Focus.focus(document.querySelector('[data-app="explorer"]')));
+    await page.mouse.move(400, 300);
+    await page.evaluate(() => __ax(0, 0.4)); await page.mouse.move(420, 310); await page.evaluate(() => __ax(0, 1));
+    for (let i = 0; i < 6; i++) { await page.mouse.move(420 + i * 8, 310); await page.waitForTimeout(60); }
+    await page.evaluate(() => __gp(0, 1)); await page.mouse.move(480, 310); await page.waitForTimeout(80); await page.evaluate(() => { __gp(0, 0); __ax(0, 0); }); await page.waitForTimeout(200);
+    check(await focusApp() === 'explorer' && !await F().evaluate(() => Win.isOpen()), 'the stick moves Edge\'s pointer: the focus stays, A does not open a second thing');
+    await page.waitForTimeout(400);
+    await page.evaluate(() => __ax(0, 1)); await page.waitForTimeout(450); await page.evaluate(() => __ax(0, 0)); await page.waitForTimeout(250);
+    check(await focusApp() !== 'explorer', '"Use game controls": the stick moves the focus again: ' + await focusApp());
+
+    // Control Panel > Gaming names View, not the Xbox button
+    await F().evaluate(() => Win.open('settings', 'gaming')); await page.waitForTimeout(500);
+    const gm = await F().evaluate(() => document.getElementById('window').textContent);
+    check(/On this Xbox/.test(gm) && /View held: Start menu/.test(gm), 'Control Panel > Gaming explains the controller on an Xbox');
+    await shot('gaming');
+    await F().evaluate(() => Win.close(true)); await page.waitForTimeout(200);
+
+    // Exit: out of full screen, then the browser's Back is really Back
+    await F().evaluate(() => App.exitApp()); await page.waitForTimeout(400);
+    await F().waitForFunction(() => window.Xbox && !Xbox.isFull() && /To close My PC/.test(document.getElementById('toast').textContent), null, { timeout: 15000 });
+    check(true, 'Exit leaves full screen and says how to close My PC');
+    await page.evaluate(() => { setTimeout(() => history.back(), 0); }); await page.waitForTimeout(900);
+    check(page.url() === 'about:blank', 'then B leaves My PC: ' + page.url());
+    check(page.errors.length === 0, 'no page errors ' + page.errors.join('; '));
+    await page.context().close();
+
+    // a computer gets none of this
+    const pc = await newPage(browser, base, {}, { desktop: true });
+    await pc.goto(base + 'index.html'); await pc.waitForSelector('#desk-icons .dicon');
+    const no = await pc.evaluate(() => ({ on: Xbox.on, icon: !!document.querySelector('[data-app="fullscreen"]'), shell: !!window.MYPC_SHELL, frame: !!document.getElementById('mypc-frame'), apk: !!document.querySelector('[data-app="getapp"]') }));
+    check(!no.on && !no.icon && !no.shell && !no.frame && no.apk, 'a computer: no frame, no Full screen button, as before ' + JSON.stringify(no));
+    await pc.context().close();
+}
+
+// one game's progress on every device
 async function multiSaveTests(browser, base) {
     console.log('65. one game\'s progress on TV, phone and PC: up at every pause and quit, the newest copy when it opens, cloud badges, which device saved');
     const APP = 'https://apps.example.test/ms/';

@@ -48,6 +48,8 @@ var MyPC = (function () {
     var down = {};                       // action -> number of keys / buttons holding it
     var menuItems = [];
     var standalonePaused = false, uiBlock = false, ownBack = false, quitting = false;
+    // Edge on an Xbox: the controller is for the page, not for the mouse pointer (the property exists only there; GUIDE section 5)
+    try { if (typeof navigator !== 'undefined' && 'gamepadInputEmulation' in navigator) navigator.gamepadInputEmulation = 'gamepad'; } catch (eXb) {}
 
     /* ---------------- the copy saved on a USB drive (API 23) ----------------
      * My PC saves installed apps on a plugged USB drive and opens that copy ONLY when the internet does not work, as

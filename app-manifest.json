@@ -1,5 +1,5 @@
 {
-  "build": 219,
+  "build": 220,
   "version": "3.0.0",
   "shell": 1,
   "css": [
@@ -12,6 +12,7 @@
   ],
   "js": [
     "js/core/clock.js",
+    "js/core/xbox.js",
     "js/core/native.js",
     "js/core/pwa.js",
     "js/core/storage.js",
@@ -83,6 +84,7 @@
     "js/core/i18n-gamemode.js",
     "js/core/i18n-apps.js",
     "js/core/i18n-sync.js",
+    "js/core/i18n-xbox.js",
     "js/core/a11y.js",
     "js/core/scores.js",
     "js/core/audio.js",

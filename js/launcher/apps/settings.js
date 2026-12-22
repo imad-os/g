@@ -355,7 +355,7 @@
     function padDoes(i) { return PAD_DO[i] ? t('padDo_' + PAD_DO[i]) : t('padNoAct'); }
     function padHelp(p) {
         return t('padHelpMap').replace('%ok', padLabel(p, 0)).replace('%back', padLabel(p, 1)).replace('%l', padLabel(p, 4)).replace('%r', padLabel(p, 5))
-            .replace('%home', padLabel(p, 16)).replace('%menu', padLabel(p, 8) + ' / ' + padLabel(p, 9));
+            .replace('%home', Xbox.on ? t('xbViewHeld') : padLabel(p, 16)).replace('%menu', padLabel(p, 8) + ' / ' + padLabel(p, 9));
     }
     // Control Panel > Gaming: every controller, its brand / model / button names, why A and B are where they are, the test
     function padRows(out) {
@@ -385,6 +385,7 @@
         }
         out.push({ kind: 'action', label: t('padTest'), desc: pl.length ? t('padTestDesc') : t('devNoPad'), run: function () { sub = 'padtest'; var f = renderMain(0); if (f) Focus.focus(f); } });
         out.push({ kind: 'text', value: t('padWhy') });
+        if (Xbox.on) out.push({ kind: 'text', value: t('xbHelp') });          // Edge on an Xbox: the pointer, "Use game controls", View held
         if (pl.length) out.push({ kind: 'text', value: padHelp(testPad()) });
     }
 

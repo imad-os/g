@@ -15,6 +15,7 @@ var PWA = (function () {
     var cover = null;
 
     function phone() {
+        if (typeof Xbox !== 'undefined' && Xbox.on) return false;          // a console on a TV, whatever its pointer and size say
         try { return window.matchMedia('(pointer:coarse)').matches && !window.tizen && Math.min(screen.width, screen.height) < 700; }
         catch (e) { return false; }
     }

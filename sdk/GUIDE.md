@@ -376,7 +376,7 @@ Rules for app authors:
 | `MyPC.report(error, data)` | an error you caught yourself: My PC saves it with the device, versions and time for the App Store Manager (section 15); `data` = a small JSON value |
 | `MyPC.bug(note, data, image)` | a bug the PLAYER reports (your own button, e.g. the controller's Capture button 17): a note, a log of what happened (JSON) and a screenshot (JPEG data URL); resolves with the report's id (API 22, section 15b) |
 | `MyPC.isDown(action)` | `true` while an action is held (read it in your fixed-step update) |
-| `MyPC.save(key, value)` | save JSON data (per My PC profile; **64 KB per app in total**: a save that would go past it is dropped. More than that MUST go on the USB drive with `MyPC.files`, section 26) |
+| `MyPC.save(key, value)` | save JSON data (per My PC profile; **64 KB per app in total**: a save that would go past it is dropped, and since build 220 My PC tells the player "Progress not saved" once and sends you an error report. More than that MUST go on the USB drive with `MyPC.files`, section 26) |
 | `MyPC.load(key, default)` | read saved data (synchronous; available from `onInit`) |
 | `MyPC.submitScore(score, {player, players})` | at game over: if it makes the top 10, My PC saves it by itself under the name of the active profile (no typing) |
 | `MyPC.announce(text)` | read text aloud with the TV's Voice Guide (game over, level names, menus) |
@@ -402,6 +402,9 @@ make sure it still works with the other inputs. Players should never have to fig
   hero per `dev`.
 - The left stick and the D-pad also arrive as `left right up down`, A as `confirm` + `jump`: menus can stay on `onInput`.
 - Reserved for My PC: holding **Start + Select** together for 1 s (its pause menu) and the **Home / Guide** button.
+  **On an Xbox** (My PC in Microsoft Edge, build 220) the console keeps the Xbox button, so there holding **View** (button 8)
+  alone for 0.7 s is My PC's menu too, and a long press of **Menu** (button 9) belongs to Edge ("Use game controls"): never ask
+  the player to hold one of these two; a short press is yours as everywhere.
   You still receive their button events, but don't give them an essential job of their own.
 - Never call `navigator.getGamepads()` or listen to `gamepadconnected` yourself: on the TV your page has no focus and gets
   nothing. The SDK does it for you (also standalone, where it reads the pads itself, so you can test with a pad on a PC).
@@ -526,7 +529,10 @@ Actions: `left right up down` (directions), `jump` and `confirm` (OK / Enter / S
 ## 7. Supported TVs, performance and memory (MUST)
 
 **My PC supports Samsung Smart TVs from 2024 and newer only: Tizen 8.0 and newer** (Tizen 8 =
-Chromium 108, Tizen 9 = Chromium 120). It also runs in current desktop browsers. Older TVs
+Chromium 108, Tizen 9 = Chromium 120). It also runs in current desktop browsers and, since build 220, in Microsoft Edge on
+an **Xbox** (nothing to change in your app: the same sandboxed frame, the controller through `onInput` / `MyPC.gamepad`,
+full screen done by My PC; TV-only features such as `MyPC.video`, `MyPC.usb` and `MyPC.bluetooth` say they are not supported there,
+as in any browser). Older TVs
 (2018–2023, Tizen 4–7) are **not** supported, so don't spend effort on them.
 
 - **JavaScript:** modern JavaScript up to ES2022 is fine: `let`/`const`, arrow functions,

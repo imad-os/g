@@ -107,7 +107,8 @@ var Accounts = (function () {
         Cloud.request('POST', TOKEN, { grant_type: 'refresh_token', refresh_token: s.rt }, 8000, function (err, r) {
             if (err || !r || !r.id_token) {
                 // the account was removed or its password changed somewhere else: sign in again
-                if (!err || /^http 4/.test(err)) { if (r && r.error) { s.rt = ''; setSec(pid, s); } return cb('signedout'); }
+                // (never for "too many requests" or a refused key, 429 / 403: that is the server's state, not this account's)
+                if (!err || /^http 40[01]$/.test(err)) { if (r && r.error) { s.rt = ''; setSec(pid, s); } return cb('signedout'); }
                 return cb('offline');
             }
             tokens[pid] = { t: r.id_token, exp: Date.now() + ((parseInt(r.expires_in, 10) || 3600) - 120) * 1000 };
@@ -450,8 +451,10 @@ var Accounts = (function () {
 
     // writes this device's parts that won (data: the cloud copy just read, null: there is none)
     function write(pid, t, path, data, ut, cb) {
-        var parts = upParts(pid), started = Date.now(), all0 = getParts(pid), keep = { g: {}, s: {} };
-        for (var h in all0.g) if (!(h in parts.g)) keep.g[h] = all0.g[h];        // held (a choice waits on the game page): stays here
+        // the parts stay on the "to upload" list until the server answered (audit 2, build 220): a game that opens or closes loads
+        // another page, which cuts the request; taken off before, that progress was never uploaded and looked saved online
+        // (a game held back while a choice waits on the game page is not in upParts: it stays on the list too)
+        var parts = upParts(pid), started = Date.now();
         // every write is later than the copy it follows, whatever this device's clock says (a clock behind would make the next
         // device think nothing changed): at = past the copy just read and every time in it
         var pt0 = ptOf(data), after = data ? Math.max(ms(data.at), pt0 ? ms(pt0.base) : 0) : 0, k0;
@@ -460,15 +463,18 @@ var Accounts = (function () {
         function stampNow() { return Math.max(now(), after + 1); }
         // when a part was played here (not later than the write; unknown = the write)
         function made(v, at) { v = partTime(v); return (v && v < at ? v : at) + '@' + at; }
-        setParts(pid, Object.keys(keep.g).length ? keep : null);
-        function fail(e) { addParts(pid, parts); cb(e === 'network' ? 'offline' : e); }
+        function fail(e) { cb(e === 'network' ? 'offline' : e); }
         function saved(d, v2) {
             var cur = sec(pid), k;
             if (cur) { cur.at = d.at; cur.v2 = v2; setSec(pid, cur); }
-            // uploaded parts are based on this copy now; one written again meanwhile keeps this copy as its base
-            var again = getParts(pid);
-            for (k in parts.g) setBase(pid, 'g:' + k, again.g[k] ? d.at : null);
-            for (k in parts.s) setBase(pid, 's:' + k, again.s[k] ? d.at : null);
+            // uploaded parts leave the list and are based on this copy now; one written again meanwhile (another time) stays on
+            // it, with this copy as its base
+            var left = getParts(pid);
+            function sent(l, p, pre) {
+                for (k in p) { var newer = l[k] !== undefined && l[k] !== p[k]; if (!newer) delete l[k]; setBase(pid, pre + k, newer ? d.at : null); }
+            }
+            sent(left.g, parts.g, 'g:'); sent(left.s, parts.s, 's:');
+            setParts(pid, Object.keys(left.g).length || Object.keys(left.s).length ? left : null);
             if ((dirtyMap()[pid] || 0) <= started) setDirty(pid, 0);
             cb(null);
         }
@@ -561,7 +567,8 @@ var Accounts = (function () {
         if (!pid || !sec(pid) || /_cloud_apps$/.test(k)) return;
         var w = m ? partOf(k.slice(m[0].length)) : null;
         if (w) {
-            var p = getParts(pid), b = baseMap()[pid], t = now();
+            var p = getParts(pid), b = baseMap()[pid], t = now(), was = w.g ? p.g[w.g] : p.s[w.s];
+            if (t === was) t++;                    // twice in one millisecond: still two changes (write() tells them apart by the time)
             if (w.g) p.g[w.g] = t; else p.s[w.s] = t;
             setParts(pid, p);
             // the copy this change is based on: the one this device has now

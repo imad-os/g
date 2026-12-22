@@ -182,15 +182,16 @@ var UsbPage = (function () {
                 function file(rel, then) { AppUsb.readFile(copy, rel, function (e2, b) { if (!e2) { read++; made += b.byteLength; } then(e2 ? null : b); }); }
                 // url(...) of a stylesheet -> data: (fonts, pictures), relative to the stylesheet's own folder
                 function css(text, from, then) {
-                    var refs = [], r = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, u;
-                    while ((u = r.exec(text))) refs.push(u[2]);
+                    var refs = [], r = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi, u, data = {};
+                    while ((u = r.exec(text))) if (refs.indexOf(u[2]) < 0) refs.push(u[2]);
                     var i = 0;
                     (function next() {
-                        if (i >= refs.length) return then(text);
+                        // each url() by its own whole address: a.png is also the end of big-a.png
+                        if (i >= refs.length) return then(text.replace(r, function (all, q, ref) { return data['$' + ref] ? 'url(' + q + data['$' + ref] + q + ')' : all; }));
                         var ref = refs[i++], rel = resolve(from, ref);
                         if (rel === null) return next();
                         file(rel, function (b) {
-                            if (b) text = text.split(ref).join('data:' + mimeOf(rel) + ';base64,' + b64(b));
+                            if (b) data['$' + ref] = 'data:' + mimeOf(rel) + ';base64,' + b64(b);
                             next();
                         });
                     })();
@@ -218,7 +219,7 @@ var UsbPage = (function () {
                     }
                     var s = attr(tag, 'src'), relI = resolve(entry, s);
                     if (relI === null) return next();
-                    file(relI, function (b) { if (!b) return next(); put(tag.replace(s, 'data:' + mimeOf(relI) + ';base64,' + b64(b))); });
+                    file(relI, function (b) { if (!b) return next(); put(tag.replace(/(\ssrc\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/i, function (all, a) { return a + '"data:' + mimeOf(relI) + ';base64,' + b64(b) + '"'; })); });
                 })();
                 function finish() {
                     for (var i = out.length - 1; i >= 0; i--) html = html.slice(0, out[i].at) + out[i].s + html.slice(out[i].at + out[i].len);

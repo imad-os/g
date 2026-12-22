@@ -98,7 +98,7 @@ var TouchPad = (function () {
         var f = forced();
         if (f === 0) return false;
         if (f === 1) return true;
-        return coarse() && !window.tizen && Input.device() !== 'pad';
+        return coarse() && !window.tizen && !(typeof Xbox !== 'undefined' && Xbox.on) && Input.device() !== 'pad';
     }
 
     function canShow() { return !!(cur && ((own && ownCfg) || (cur.cfg && !cur.cfg.off && !own && deviceWants()))); }

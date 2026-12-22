@@ -51,6 +51,7 @@ var SaveLog = (function () {
     function where(e) {
         if (!e) return '';
         if (mine(e)) return I18n.t('devHere');
+        if (e.dk === 'xbox') return 'Xbox';                    // its model is the same word
         var n = I18n.t(e.dk === 'tv' ? 'devTv' : e.dk === 'phone' ? 'devPhone' : e.dk === 'pc' ? 'devPc' : 'devPc');
         if (!e.dk) return '';
         return e.dm ? n + ' (' + e.dm + ')' : n;

@@ -32,7 +32,8 @@ var Desktop = (function () {
     ];
     var PINNED = ['explorer', 'store', 'browser', 'calendar', 'calculator', 'settings'];
     // the Game controller is for phones and tablets (the TV is what it controls)
-    if (window.tizen) APPS = APPS.filter(function (a) { return a.id !== 'gamepad'; });
+    // (an Xbox is a big screen too, js/core/xbox.js)
+    if (window.tizen || Xbox.on) APPS = APPS.filter(function (a) { return a.id !== 'gamepad'; });
     else PINNED.splice(5, 0, 'gamepad');
     // Share to the TV: Receiver and Send to TV are on every My PC (owner 2026-11-13: "I can send from the PC to the TV too");
     // without the Android app, Send to TV sends texts, links and photos over the internet with the TV's code
@@ -160,10 +161,11 @@ var Desktop = (function () {
 
     // the shortcuts a profile removed from its home screen (they stay in Start): ids as in data-app / data-game
     function hiddenList() { var l = Store.get('home_hidden', []); return Array.isArray(l) ? l : []; }
-    function onHome(id) { return id === 'getapp' || hiddenList().indexOf(id) < 0; }
+    var FIXED = { getapp: 1, fullscreen: 1 };          // always on the home screen, not in Start
+    function onHome(id) { return !!FIXED[id] || hiddenList().indexOf(id) < 0; }
     function setOnHome(id, on) {
         var l = hiddenList(), i = l.indexOf(id);
-        if (id === 'getapp' || (on ? i < 0 : i >= 0)) return;
+        if (FIXED[id] || (on ? i < 0 : i >= 0)) return;
         if (on) l.splice(i, 1); else l.push(id);
         Store.set('home_hidden', l);
         renderIcons();
@@ -174,13 +176,14 @@ var Desktop = (function () {
         cbMap = null;
         function add(kind, item) { if (item && onHome(item.id)) box.appendChild(button('dicon', kind, item, true)); }
         box.innerHTML = '';
+        if (Xbox.on && Xbox.can()) box.appendChild(fullButton());        // first: the one to press before playing
         add('app', appById('explorer'));
         add('app', appById('browser'));
         add('app', appById('store'));
         add('app', appById('receiver'));         // Share to the TV: the TV's side
         add('app', appById('sendtv'));           // and the sending side (a phone, a PC, any My PC)
         add('app', appById('gamepad'));          // phones and tablets only
-        box.appendChild(apkButton());
+        if (!Xbox.on) box.appendChild(apkButton());       // an Android app: nothing to do with it on a console
         for (i = 0; i < games.length; i++) add('game', games[i]);
         for (i = 0; i < installed.length; i++) add('game', installed[i]);
         add('app', appById('scores'));
@@ -218,7 +221,7 @@ var Desktop = (function () {
             m.appendChild(x);
         }
         item(I18n.t('storeOpen'), '', function () { closeMenu(); b.click(); });
-        if (id !== 'getapp') {
+        if (!FIXED[id]) {
             if (!inStart) item(I18n.t('homeRemove'), '', function () {
                 var list = $('desk-icons').children, at = Array.prototype.indexOf.call(list, b);
                 closeMenu();
@@ -309,6 +312,26 @@ var Desktop = (function () {
             App.toast(I18n.t('getAppToast'));
         };
         return b;
+    }
+
+    // Full screen (owner request 2026-12-22, build 220): only on an Xbox, where Edge's bars stay around My PC until it is asked
+    function fullButton() {
+        var full = Xbox.isFull(), b = button('dicon', 'app', { id: 'fullscreen', icon: full ? 'fullexit' : 'fullscreen', label: full ? 'xbFullExit' : 'xbFull' }, true);
+        b.onclick = function () { closeStart(true); Xbox.toggle(); };
+        return b;
+    }
+    if (Xbox.on) Xbox.onChange(function () {                 // on or off (also by Edge itself): the same button says the other thing
+        var old = $('desk-icons').querySelector('[data-app="fullscreen"]'), had = old && Focus.current() === old, b;
+        if (!old) return;
+        old.parentNode.replaceChild(b = fullButton(), old);
+        if (had) Focus.focus(b);
+    });
+    // a real start on an Xbox (not back from a game): the focus is on Full screen, one press away
+    var fullOffered = false;
+    function fullFirst() {
+        if (!Xbox.on || fullOffered || Xbox.isFull() || /[?&]from=/.test(location.search)) return null;
+        fullOffered = true;
+        return $('desk-icons').querySelector('[data-app="fullscreen"]');
     }
 
     /* ---------------- taskbar ---------------- */
@@ -572,7 +595,7 @@ var Desktop = (function () {
         if (window.Widgets) Widgets.resume();
         if (window.DynWall) DynWall.resume();
         Focus.reset();
-        Focus.set($('desktop'), remembered() || focusEl || tileFor(lastPlayed) || firstIcon());
+        Focus.set($('desktop'), fullFirst() || remembered() || focusEl || tileFor(lastPlayed) || firstIcon());
     }
     function hide() {
         // a launcher button's own click wins (a Start tile: closing Start moved the focus to the Start button)

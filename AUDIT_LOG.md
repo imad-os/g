@@ -5,6 +5,42 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
+## Feature: My PC on an Xbox + audit 2 (2026-12-22, build 220)
+Owner: "add support of Xbox, it will run from the Edge browser of an Xbox One; support its controller; when an Xbox is detected show a new
+button on the home screen to go full screen; also check the whole app for more improvements and bug fixes".
+
+**Not tried on a real Xbox yet**: checked in Chromium with Edge's Xbox user agent and made-up controllers. What public sources say about Edge
+on the console is in CLAUDE.md ("Xbox"); each doubtful point has a second way (below).
+
+- Xbox: `js/boot/xbox-frame.js` (the page Edge opened stays and holds My PC in one frame, so full screen survives a game opening / closing),
+  `js/core/xbox.js` (`Xbox`), strings `js/core/i18n-xbox.js`. Full screen = first icon of the desktop, focused at start; Edge refusing it to a
+  controller press = a card, then the next click does it. Input: D-pad also sent as arrow keys counts once, View held = Home, a long Menu
+  press is Edge's, the stick / A do nothing twice while Edge's pointer is on, the browser's Back = one Back (never closes a game).
+- Checked in the audit: storage, accounts sync, cloud, updater, notify, focus, input, save log, `AppLs`, game host (save, pause, quit), the
+  router, the virtual pad's multi-touch, the app bridges, pages built from a USB copy, `AppData`, `AppOpen`.
+- Found and fixed:
+  1. **Progress could be lost online**: an upload took its parts off the "to upload" list (`arc_dev_acct_parts`) BEFORE the server answered.
+     A game opened or closed at that moment (page change = the request is cut): never uploaded, shown as saved, and another device's
+     older copy could then replace it with nothing in Earlier copies. Now a part leaves the list only once uploaded and not written again since.
+  2. A busy or blocked Google sign-in server (429 / 403) signed the player out of the account; now only a refused token does (400 / 401).
+  3. A save over the app's 64 KB, or on a full device, was dropped silently; now a card "Progress not saved" (once) + an error report.
+  4. A cut address (`?from=%E0`) stopped My PC at start.
+  5. **The microphone could record unseen**: an app that stopped (press-to-talk let go) while "Allow the microphone?" was still open got a
+     recording after Allow, with no red microphone sign and no way to stop it. Now it never starts; the app's `MyPC.mic.start` = `cancelled`.
+  6. An app opened from its USB copy: `url(a.png)` in a stylesheet was replaced as plain text, so `url(big-a.png)` broke too (and an `<img>` whose
+     `alt` is the file's name lost its picture). Each address is replaced whole now.
+  7. MyBrowser in mouse mode (what an Xbox with Edge's pointer gets): after Guide went to the buttons on top, a page whose script keeps calling
+     `focus()` took the keyboard back 0.2 s later (`Guide on a gamepad gets out of the page` failed with Chromium 1254). My PC takes it straight
+     back until the pointer moves over the page or OK gives it the keyboard (`inert` alone does not stop such a page).
+- Left as ideas: `MyPC.files.write` rewrites a file in place (a power cut in the middle leaves half a file: write a new one, then rename); `TODO.md` describes the app of long ago (tasks already done); the browser suite takes about 13 min in one piece and stops at
+  its first timeout (it could run its sections side by side); on Windows with `core.autocrlf` the check "the copy inside sdk/mypc-sdk.js is
+  the same library" fails only because of the line endings.
+- Whole suite compared with build 219 on the same PC (Windows, Chromium 1254): nothing new fails. Failing before and after: the calendar holidays source,
+  the Morocco clock (this Chromium already knows the change), the Android app's native sensors in section 35; `appdelta` needs the `zip` command.
+- Tests: `MYPC_ONLY=xbox` (section 67), `MYPC_ONLY=cutsave` (section 66; fixes 1 to 6: its checks fail on the old code), section 21 (fix 7).
+
+---
+
 ## Audit: saving and loading progress (2026-12-09, build 217)
 imad: "saving and loading need a real fix: check all code related to save progress data, players must not lose their progress; if they
 played offline it must save locally, and when connected use the most recent one, online vs local, prioritizing the most recent one".

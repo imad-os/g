@@ -94,7 +94,16 @@ var Input = (function () {
     var padNow = {};                // 'padN' -> { action -> bool }
     var padRepeatAt = {};           // 'padN' -> { action -> time }
     var pads = 0, activePad = -1, lastDev = 'keys';
-    var device = window.tizen ? 'remote' : 'keyboard';
+    // My PC on an Xbox (js/core/xbox.js). Its own button codes (Edge can send the controller as keys 195 to 214): used only while the
+    // Gamepad API shows no controller, so one press is never two actions.
+    var XB = typeof Xbox !== 'undefined' && Xbox.on, VIEW_MS = 700, TAP_MS = 500;
+    if (XB) {
+        var XKEYS = { 195: ['confirm', 'jump'], 196: ['run', 'cancel'], 197: ['run'], 198: ['run'], 199: ['pageDown'], 200: ['pageUp'], 203: ['up'], 204: ['down'],
+                      205: ['left'], 206: ['right'], 207: ['menu'], 208: ['guide'], 211: ['up'], 212: ['down'], 213: ['right'], 214: ['left'] };
+        for (var xk in XKEYS) KEYMAP[xk] = XKEYS[xk];
+    }
+    function xboxKey(code) { return XB && code >= 195 && code <= 218; }
+    var device = window.tizen ? 'remote' : XB ? 'pad' : 'keyboard';
     var deviceListeners = [], padListeners = [];
     var seen = { keyboard: false, mouse: false };        // devices that have been used (Settings > Devices lists them)
     var externalPoll = false, rafId = 0;
@@ -105,8 +114,10 @@ var Input = (function () {
     // of the Gamepad API: one press = two actions, and B = the remote's Back (My PC's menu). On a TV, while a real controller is
     // connected, those keys wait MIRROR_MS: a press of the same action on a controller just before or meanwhile = the key is dropped
     // (its repeats and release too). The remote alone (no controller, or one lying still) only waits MIRROR_MS.
-    var MIRROR_ON = /Tizen|SMART-TV/i.test(navigator.userAgent || '') || !!window.MYPC_PAD_KEYS, MIRROR_MS = +(window.MYPC_PAD_KEYS_MS || 90);
+    // Edge on an Xbox does the same with the D-pad (arrow keys), so it is on there too, with Esc / Backspace for B.
+    var MIRROR_ON = XB || /Tizen|SMART-TV/i.test(navigator.userAgent || '') || !!window.MYPC_PAD_KEYS, MIRROR_MS = +(window.MYPC_PAD_KEYS_MS || 90);
     var MIRROR = { 13: ['confirm', 'jump'], 10009: ['cancel'], 37: ['left'], 38: ['up'], 39: ['right'], 40: ['down'] };
+    if (XB) { MIRROR[27] = ['cancel']; MIRROR[8] = ['cancel']; }
     var padPressAt = {}, mirrorWait = {}, mirrorDrop = {};
     function realPadOn() {
         var list = [];
@@ -143,6 +154,34 @@ var Input = (function () {
         if (mirrorDrop[code]) { delete mirrorDrop[code]; return true; }
         if (mirrorWait[code]) { mirrorWait[code].up = true; return true; }
         return false;
+    }
+
+    /* Edge's pointer on an Xbox: until the player picks "Use game controls" the left stick moves a mouse arrow and A clicks. If the Gamepad
+     * API shows the same stick and A, they must not ALSO move the focus and press OK: while the mouse moves or clicks with the pad busy,
+     * the pad's stick, A and B are Edge's (B = the browser's Back, js/boot/xbox-frame.js). They are My PC's again as soon as the
+     * pad is used and no mouse event comes with it. */
+    var ptrOn = false, ptrAt = 0, ptrBusy = 0, PTR_MS = 300;
+    function pointerUse(p) {
+        var b = p.buttons[0], ax = p.axes || [];
+        return !!(b && (b.pressed || b.value > 0.5)) || Math.abs(ax[0] || 0) > 0.25 || Math.abs(ax[1] || 0) > 0.25;
+    }
+    function pointerSeen() {
+        if (!XB) return;
+        var list = [], i;
+        try { list = navigator.getGamepads() || []; } catch (e) {}
+        for (i = 0; i < list.length; i++) if (list[i] && list[i].connected && pointerUse(list[i])) { ptrOn = true; ptrAt = Date.now(); return; }
+    }
+    // true: this pad's stick, A and B belong to Edge's pointer now
+    function pointing(p, t) {
+        if (!ptrOn) return false;
+        if (pointerUse(p)) {
+            if (!ptrBusy) ptrBusy = t;
+            if (t - Math.max(ptrAt, ptrBusy) > PTR_MS) { ptrOn = false; ptrBusy = 0; }
+        } else if (ptrBusy) {
+            if (ptrAt < ptrBusy - 60) ptrOn = false;                    // used and let go, no mouse at all: "Use game controls" is on
+            ptrBusy = 0;
+        }
+        return ptrOn;
     }
 
     function emit(action, pressed, repeat, dev) {
@@ -194,6 +233,14 @@ var Input = (function () {
 
     function onKey(e, down) {
         var code = e.keyCode, acts = KEYMAP[code], i, dev = KEYS2[code] ? 'keys2' : 'keys';
+        if (xboxKey(code)) {
+            if (realPadOn()) { if (e.preventDefault) e.preventDefault(); return; }      // the Gamepad API gives this press
+            if (code === 208) {                                    // View: a tap is enough here (keys have no "held alone" to wait for)
+                if (down && !e.repeat) { emit('guide', true, false, 'pad0'); emit('guide', false, false, 'pad0'); }
+                if (e.preventDefault) e.preventDefault();
+                return;
+            }
+        }
         if (typing(e, down)) return;
         if (MIRROR_ON && MIRROR[code] && !e.mirror && mirrored(e, code, down)) { if (e.preventDefault) e.preventDefault(); return; }
         // the profile's remote shortcuts (js/launcher/shortcuts.js) go first: a mapped button does only its shortcut
@@ -211,6 +258,7 @@ var Input = (function () {
         if (down && acts[0] === 'back') backTv = code === 10009;
         if (e.preventDefault) e.preventDefault();   // also stops the native click on Enter
         if (code >= 400 || code === 19) setDevice('remote');
+        else if (xboxKey(code)) setDevice('pad');
         else if (!window.tizen) setDevice('keyboard');
         else if (device === 'mouse' || device === 'pad') setDevice(seen.keyboard ? 'keyboard' : 'remote');     // arrows and OK: remote or keyboard
 
@@ -365,7 +413,9 @@ var Input = (function () {
             var mp = faceMap(p);
             var taken = padHook ? padEdges(dev, p, mp) : null;
             if (rawFn) rawPad(dev, p, taken, mp);
+            var ptr = XB && p.index < 100 && pointing(p, t);
             for (j = 0; j < PAD_BUTTONS.length; j++) {
+                if (ptr && PAD_BUTTONS[j][0] < 2) continue;
                 b = p.buttons[mp ? mp[PAD_BUTTONS[j][0]] : PAD_BUTTONS[j][0]];
                 if (b && (b.pressed || b.value > 0.5) && !(taken && taken[PAD_BUTTONS[j][0]])) {
                     acts = PAD_BUTTONS[j][1];
@@ -383,12 +433,18 @@ var Input = (function () {
                     st.combo = true;
                     if (!st.both) st.both = t;
                     else if (!st.fired && !st.sup && t - st.both >= HOLD_MS) { st.fired = true; emit('pause', true, false, dev); emit('pause', false, false, dev); }
-                } else st.both = 0;
+                } else {
+                    st.both = 0;
+                    // an Xbox keeps its own button for itself: View held is a controller's Home (My PC's menu over a game, else Start)
+                    if (XB && lDown && !st.combo && !st.fired && !st.sup && t - st.at >= VIEW_MS) { st.fired = true; emit('guide', true, false, dev); emit('guide', false, false, dev); }
+                }
             } else if (st.at) {
-                if (!st.combo && !st.sup) { emit('menu', true, false, dev); emit('menu', false, false, dev); }
+                // on an Xbox a long Menu press is Edge's own (it switches between the pointer and "Use game controls")
+                if (!st.combo && !st.sup && !st.fired && !(XB && t - st.at > TAP_MS)) { emit('menu', true, false, dev); emit('menu', false, false, dev); }
                 st.at = 0;
             }
             var ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+            if (ptr) ax = ay = 0;
             if (ax < -0.5) { now.left = true; any = true; }
             if (ax > 0.5) { now.right = true; any = true; }
             if (ay < -0.5) { now.up = true; any = true; }
@@ -642,8 +698,8 @@ var Input = (function () {
             vw = vv.width; vh = vv.height;
         });
         // mouse / Magic Remote pointer: a real movement or click counts as "mouse used"
-        document.addEventListener('mousemove', function (e) { if (e.movementX || e.movementY) { used('mouse'); setDevice('mouse'); } });
-        document.addEventListener('mousedown', function () { used('mouse'); setDevice('mouse'); });
+        document.addEventListener('mousemove', function (e) { if (e.movementX || e.movementY) { pointerSeen(); used('mouse'); setDevice('mouse'); } });
+        document.addEventListener('mousedown', function () { pointerSeen(); used('mouse'); setDevice('mouse'); });
         // wheel: up / down in menus and lists (not while a game runs: it does not use the wheel)
         var wheelAt = 0;
         document.addEventListener('wheel', function (e) {
@@ -680,6 +736,7 @@ var Input = (function () {
         remote: remote,                      // a phone controller's actions: remote(player 1|2, action, down)
         releaseRemote: releaseRemote,
         touch: touch,                        // the touch pad's actions (left right up down ok run cancel menu pause)
+        padPressed: function (a, ms) { return Date.now() - (padPressAt[a] || 0) < ms; },      // a controller pressed it less than ms ago (TVs and Xbox only)
         systemBack: systemBack,              // the phone's Back button in the Android app: like the TV remote's Back
         setHandler: function (fn) { handler = fn; },
         setKeyHook: function (fn) { keyHook = fn || null; },

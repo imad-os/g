@@ -3,6 +3,8 @@
     'use strict';
     I18n.add({
         "en": {
+            "saveLostTitle": "Progress not saved",
+            "saveLostText": "%s could not save its latest progress. Free some space in Control Panel, or tell its maker.",
             "syncNewerTitle": "Your online progress is newer",
             "syncNewerText": "Your account had newer progress from another device, so it was loaded. The older copy from this device is kept in Control Panel > Accounts > Earlier copies.",
             "syncLocalTitle": "Your progress on this device is newer",
@@ -35,6 +37,8 @@
             "iaCloud": "Online progress"
         },
         "fr": {
+            "saveLostTitle": "Progression non enregistrée",
+            "saveLostText": "%s n’a pas pu enregistrer sa dernière progression. Libérez de l’espace dans le Panneau de configuration, ou prévenez son créateur.",
             "syncNewerTitle": "Votre progression en ligne est plus récente",
             "syncNewerText": "Votre compte avait une progression plus récente venant d'un autre appareil : elle a été chargée. L'ancienne copie de cet appareil est gardée dans Panneau de configuration > Comptes > Copies précédentes.",
             "syncLocalTitle": "Votre progression sur cet appareil est plus récente",
@@ -67,6 +71,8 @@
             "iaCloud": "Progression en ligne"
         },
         "es": {
+            "saveLostTitle": "Progreso no guardado",
+            "saveLostText": "%s no pudo guardar el último progreso. Libera espacio en el Panel de control o avisa a su creador.",
             "syncNewerTitle": "Tu progreso en línea es más reciente",
             "syncNewerText": "Tu cuenta tenía un progreso más reciente de otro dispositivo y se ha cargado. La copia anterior de este dispositivo se guarda en Panel de control > Cuentas > Copias anteriores.",
             "syncLocalTitle": "Tu progreso en este dispositivo es más reciente",
@@ -99,6 +105,8 @@
             "iaCloud": "Progreso en línea"
         },
         "ar": {
+            "saveLostTitle": "لم يُحفظ التقدم",
+            "saveLostText": "تعذّر على %s حفظ آخر تقدم. وفّر بعض المساحة من لوحة التحكم أو أخبر مطوّره.",
             "syncNewerTitle": "تقدمك على الإنترنت أحدث",
             "syncNewerText": "كان في حسابك تقدم أحدث من جهاز آخر فتم تحميله. النسخة الأقدم من هذا الجهاز محفوظة في لوحة التحكم > الحسابات > النسخ السابقة.",
             "syncLocalTitle": "تقدمك على هذا الجهاز أحدث",

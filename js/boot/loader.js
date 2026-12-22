@@ -41,6 +41,7 @@
  */
 (function () {
     'use strict';
+    if (window.MYPC_SHELL) return;                    // an Xbox: this page only holds My PC's frame (js/boot/xbox-frame.js)
 
     var SHELL = 1;                                    // bump only together with a new .wgt
     var DEFAULT_REMOTE_BASE = 'https://pc.geekspro.us/';

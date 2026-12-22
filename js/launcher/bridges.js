@@ -156,6 +156,8 @@ var Bridges = (function () {
         function micRun(d) {
             if (d.op === 'stop' || d.op === 'cancel') {
                 if (!mic) return send('mic', { rid: d.rid, result: null });
+                // let go while "Allow the microphone?" is still open (press-to-talk, the first time): it must not start after the answer
+                if (mic.asking) { mic = null; return send('mic', { rid: d.rid, result: null }); }
                 var r0 = mic.rid;
                 if (d.op === 'cancel') { Mic.cancel(); micEnd(); return send('mic', { rid: d.rid, result: null }); }
                 Mic.stop(function (e, res) { send('mic', { rid: d.rid, result: res, of: r0 }); });
@@ -166,16 +168,18 @@ var Bridges = (function () {
             if (o.state() !== 'running') return send('mic', { rid: d.rid, error: { code: 'not-running', message: 'The app is not running. Resume it first.' } });
             if (mic) return send('mic', { rid: d.rid, error: { code: 'busy', message: 'The microphone is already recording.' } });
             if (!Mic.supported() && !Mic.phone()) return send('mic', { rid: d.rid, error: { code: 'no-mic', message: 'This device gives no microphone to apps.' } });
-            mic = { rid: d.rid, starting: true };
+            var mine = mic = { rid: d.rid, starting: true, asking: true };
+            var gone = { rid: d.rid, error: { code: 'cancelled', message: 'Stopped before the recording started.' } };
             ask(ctx, 'mic', I18n.t('permMicText'), function (ok) {
+                if (mic !== mine) return send('mic', gone);
                 if (!ok || ctx.dead || o.state() !== 'running') { mic = null; return send('mic', { rid: d.rid, error: ok ? { code: 'not-running', message: 'The app is not running.' } : { code: 'denied', message: 'The user did not allow this app to use the microphone.' } }); }
-                var mine = mic;
+                mine.asking = false;
                 Mic.start(d.opts, function (ev, data) {
                     if (ev === 'end') { if (mic === mine) micEnd(); }
                     send('mic', Object.assign({ ev: ev, of: d.rid }, data));
                 }, function (e, info) {
                     if (e) { if (mic === mine) mic = null; return send('mic', { rid: d.rid, error: e }); }
-                    if (mic !== mine) { Mic.cancel(); return; }
+                    if (mic !== mine) { Mic.cancel(); return send('mic', gone); }
                     mine.starting = false;
                     micShown(true);
                     send('mic', { rid: d.rid, result: info });

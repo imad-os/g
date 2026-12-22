@@ -135,7 +135,14 @@
     // mouse mode: the setting, or (not set) whether a mouse / pointer has been used on this TV
     function wantNative() { var v = Store.get('br_native', null); return v === null ? !!Input.seen().mouse : !!v; }
 
+    /* Mouse mode, the player left the page with Guide: some pages take the keyboard back a moment later (a script calling focus() again and
+     * again): the focus goes straight back to where the player was (onWindowBlur), until the pointer moves over the page or OK on it gives
+     * it the keyboard (audit 2, build 220). inert only makes the pointer reach the view behind the page: it does not stop such a focus(). */
+    var kept = null;                       // the player's place meanwhile; null = the page may have the keyboard
+    function hush(on) { kept = on || null; if (frame && frame.inert !== !!on) frame.inert = !!on; }
+
     function applyMode() {
+        hush(null);
         if (modeBtn) {
             Icons.put(modeBtn, native ? 'mouse' : 'remote');
             modeBtn.setAttribute('aria-label', t(native ? 'brSwitchRemote' : 'brSwitchMouse'));
@@ -446,6 +453,7 @@
     // a page script took the keyboard from My PC (autofocus, focus()): take it back, unless the user clicked the page
     function onWindowBlur() {
         setTimeout(function () {
+            if (kept && frame && document.activeElement === frame) { Focus.focus(kept); return; }
             if (!frame || (native && !bridged) || pointerIn || document.activeElement !== frame) return;
             Focus.focus(view);
         }, 0);
@@ -493,7 +501,7 @@
             if (!repeat) {
                 if (inToolbar() && shown) Focus.focus(view);
                 else if (inToolbar()) Focus.focus(start.querySelector('[data-focus]'));
-                else Focus.focus(toolbarTarget());
+                else { var top1 = toolbarTarget(); if (native && !bridged) hush(top1); Focus.focus(top1); }
             }
             return true;
         }
@@ -506,7 +514,7 @@
             return a === 'down';      // at the top, Up goes to the toolbar
         }
         // mouse mode: OK on the page gives the page the keyboard (arrows, PageDown... scroll it natively)
-        if (inView() && native && a === 'confirm' && !repeat) { frame.focus(); App.toast(t('brPageFocus')); return true; }
+        if (inView() && native && a === 'confirm' && !repeat) { hush(null); frame.focus(); App.toast(t('brPageFocus')); return true; }
         return false;
     }
 
@@ -542,6 +550,9 @@
             view.setAttribute('tabindex', '0');
             view.setAttribute('aria-label', t('pageHint'));
             view.hidden = true;
+            view.addEventListener('mousemove', function (e) { if (e.movementX || e.movementY) hush(null); });
+            var stay = function (e) { if (kept && e.target !== frame && e.target.hasAttribute('data-focus')) kept = e.target; };
+            bar.addEventListener('focusin', stay); view.addEventListener('focusin', stay);
             body.appendChild(view);
             body.appendChild(buildStart());
             applyMode();
@@ -556,7 +567,7 @@
         close: function () {
             window.removeEventListener('blur', onWindowBlur);
             window.removeEventListener('message', onMessage);
-            clearTimeout(backTimer); backTimer = 0; loadSeq++; bridged = false;
+            clearTimeout(backTimer); backTimer = 0; loadSeq++; bridged = false; kept = null;
             clearTimeout(holdTimer); holdTimer = 0; holdEl = null;
             if (menuWrap) closeMenu();
             // free the page completely

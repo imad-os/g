@@ -62,12 +62,14 @@ var Device = (function () {
     function model() {
         try { return String(webapis.productinfo.getRealModel() || webapis.productinfo.getModel() || '').slice(0, 40); } catch (e) {}
         try { return String(webapis.productinfo.getModel() || '').slice(0, 40); } catch (e2) {}
+        if (typeof Xbox !== 'undefined' && Xbox.on) return 'Xbox';
         return navigator.platform ? 'Browser ' + String(navigator.platform).slice(0, 30) : 'Browser';
     }
 
-    // what this device is, for "saved on" lines (save history, the account's last save): 'tv' | 'phone' | 'pc'
+    // what this device is, for "saved on" lines (save history, the account's last save): 'tv' | 'xbox' | 'phone' | 'pc'
     function kind() {
         if (window.tizen || /Tizen|SMART-TV/i.test(navigator.userAgent)) return 'tv';
+        if (typeof Xbox !== 'undefined' && Xbox.on) return 'xbox';
         if (window.MyPCNative || (window.PWA && PWA.phone && PWA.phone()) || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) return 'phone';
         return 'pc';
     }

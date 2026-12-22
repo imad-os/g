@@ -81,6 +81,11 @@ var Icons = (function () {
         bell: '<path d="M12 33V22a12 12 0 0 1 24 0v11l4 4H8z" fill="#f2b84b"/><path d="M19 39a5 5 0 0 0 10 0z" fill="#e0952a"/><circle cx="35" cy="12" r="6" fill="#ff5a5f"/>',
         info: '<circle cx="24" cy="24" r="19" fill="#5b8def"/><rect x="21.5" y="20" width="5" height="15" rx="2.5" fill="#fff"/><circle cx="24" cy="13.5" r="3" fill="#fff"/>',
         // a phone with a download arrow: Get the app (the Android APK)
+        // Full screen / Exit full screen (an Xbox, js/core/xbox.js): a green tile, four corners out / in
+        fullscreen: '<defs><linearGradient id="gFs" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fdc6a"/><stop offset="1" stop-color="#138a3d"/></linearGradient></defs>' +
+                    '<rect x="4" y="7" width="40" height="34" rx="6" fill="url(#gFs)"/><path d="M11 20v-6h7M30 14h7v6M37 28v6h-7M18 34h-7v-6" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>',
+        fullexit: '<defs><linearGradient id="gFx" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5fdc6a"/><stop offset="1" stop-color="#138a3d"/></linearGradient></defs>' +
+                  '<rect x="4" y="7" width="40" height="34" rx="6" fill="url(#gFx)"/><path d="M18 13v7h-7M37 20h-7v-7M30 35v-7h7M11 28h7v7" fill="none" stroke="#fff" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>',
         getapp: '<rect x="13" y="4" width="22" height="40" rx="5" fill="#4cd97b"/><rect x="16" y="9" width="16" height="27" rx="2" fill="#173a26"/>' +
                 '<path d="M24 13v13M18.5 21l5.5 5.5 5.5-5.5" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>',
         controller: '<path d="M14 15h20a10 10 0 0 1 9.6 12.8l-2.2 7.5a5 5 0 0 1-8.6 1.7L29 32H19l-3.8 5a5 5 0 0 1-8.6-1.7l-2.2-7.5A10 10 0 0 1 14 15z" fill="#4cd97b"/>',
@@ -147,6 +152,8 @@ var Icons = (function () {
         controller: '<path d="M14 16h20a9 9 0 0 1 8.7 11.4l-1.8 6.4a4.5 4.5 0 0 1-7.8 1.5L30 32H18l-3.1 3.3a4.5 4.5 0 0 1-7.8-1.5l-1.8-6.4A9 9 0 0 1 14 16zM15 21v7M11.5 24.5h7M31 22h0M35 27h0"/>',
         settings: '<circle cx="24" cy="24" r="6"/><circle cx="24" cy="24" r="13"/><path d="M24 5v6M24 37v6M5 24h6M37 24h6M10.6 10.6l4.2 4.2M33.2 33.2l4.2 4.2M10.6 37.4l4.2-4.2M33.2 14.8l4.2-4.2"/>',
         getapp: '<rect x="14" y="5" width="20" height="38" rx="4"/><path d="M24 13v16M18 23l6 6 6-6M21 38h6"/>',
+        fullscreen: '<path d="M8 18V9h10M30 9h10v9M40 30v9H30M18 39H8v-9"/><rect x="17" y="18" width="14" height="12" rx="2"/>',
+        fullexit: '<path d="M18 8v10H8M40 18H30V8M30 40V30h10M8 30h10v10"/>',
         receiver: '<rect x="14" y="5" width="20" height="38" rx="4"/><path d="M24 11v15M18 20l6 6 6-6M21 37h6"/>',
         photos: '<rect x="6" y="10" width="36" height="28" rx="4"/><circle cx="31" cy="18" r="3"/><path d="M6 34l11-11 8 8 5-5 12 10"/>',
         notes: '<path d="M10 6h22l6 6v30H10z"/><path d="M16 19h16M16 26h16M16 33h10"/>',
@@ -157,7 +164,7 @@ var Icons = (function () {
     var NEON = { pc: ['#4fd8ff', '#7c6bff'], store: ['#ff6ad5', '#8a5cff'], browser: ['#3fe0ff', '#3d7bff'], calculator: ['#9be15d', '#00c2a8'],
                  calendar: ['#ff8a5c', '#ff4f9a'], weather: ['#ffd84d', '#ff8a3d'], memo: ['#ff5f7e', '#ff9a5c'], music: ['#ff5fc8', '#a95cff'],
                  hourglass: ['#b99cff', '#5ec8ff'], scores: ['#ffd84d', '#ff9f2e'], controller: ['#5effa8', '#2fc3ff'], settings: ['#c2d0ff', '#7c8cff'],
-                 getapp: ['#5effa8', '#18c9b0'],
+                 getapp: ['#5effa8', '#18c9b0'], fullscreen: ['#9be15d', '#2fd06a'], fullexit: ['#9be15d', '#2fd06a'],
                  receiver: ['#5fd0ff', '#5effa8'], photos: ['#5effa8', '#ffd84d'], notes: ['#ffd84d', '#ff9f2e'], videos: ['#ff5f7e', '#ff5fc8'], start: ['#5fd0ff', '#a65bff'] };
     function neon(n) {
         var c = NEON[n], id = 'nG' + n;

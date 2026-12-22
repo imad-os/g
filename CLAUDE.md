@@ -648,6 +648,19 @@
   `Cloud.installedAt` + `AppUsb.details` / `find`, size, files, method, saves), sub `saves` = Save history (`SaveLog`, js/core/save-log.js,
   profile key `save_log`, 10 per app, written by game-host `save` and bridges `files` write). Remove downloaded files = `AppUsb.remove` (admin,
   saves kept); Delete saved data = `game_<id>_data` + its log. Strings `js/core/i18n-apps.js`. Tests: `MYPC_ONLY=installed` (section 63).
+- **Xbox (owner request 2026-12-22, build 220)**: My PC runs in Microsoft Edge on an Xbox (the web version, https://pc.geekspro.us/). `Xbox.on` =
+  `Xbox` in the user agent or `gamepadInputEmulation` in navigator (tests: `window.MYPC_XBOX`). `js/boot/xbox-frame.js` (index.html, before
+  loader.js, hosted, no package change) keeps the page Edge opened and runs My PC in one frame (`#mypc-frame`, `?xb=1`): a page change leaves full
+  screen, and `?play=` / `?from=` change the page, so full screen is asked for the OUTER page. Never `window.top.location` from My PC there.
+  `js/core/xbox.js`: `enter / exit / toggle / onChange`, cards (ids `xbox-full` refused -> the next click does it, `xbox-pad` "Use game controls", `pad-xbox` View
+  held, `xbox-exit`). Desktop: `fullscreen` icon first and focused at start (label turns to Exit full screen), only on an Xbox; no Get the app, no Game
+  controller, never `.compact`, no touch pad. Input (`XB` in input.js): **View held 0.7 s = `guide`** (the Xbox button never reaches a page), a Menu press
+  over 0.5 s is Edge's, arrows / Esc sent together with the D-pad / B count once (`MIRROR_ON`), pad stick + A + B ignored while Edge's pointer moves
+  (`pointing`), Edge's key codes 195-214 only when no pad is seen. B with the pointer = browser Back = one kept history step (`guard`) -> `Input.systemBack()`.
+  Names of the console's own buttons (View, Menu ☰) are allowed only in the Xbox texts. **Not proven on a real Xbox.** Tests: `MYPC_ONLY=xbox` (section 67).
+- **Uploads (audit 2, build 220)**: `Accounts` keeps a part in `arc_dev_acct_parts` until the server answered (a page change cuts requests); never
+  take it off before. Only a 400 / 401 of the token server signs a player out. A bridge that
+  asks a permission first checks after the answer that the app still wants it (`micRun`: `mic !== mine` = `cancelled`). Tests: `MYPC_ONLY=cutsave` (section 66).
 - **Audits (owner request 2026-12-02)**: `AUDIT_LOG.md` = what each whole-app review checked, fixed and left as ideas (newest first);
   add to it at every audit. Rules from audit 1 (build 210): a time saved on the device that is AHEAD of the clock counts as due / not
   fresh (`Date.now() < at`); `App.confirm` while one is open waits its turn (never replaces it); world records are whole numbers
