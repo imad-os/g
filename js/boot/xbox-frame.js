@@ -5,11 +5,16 @@
  * frame of the same size; My PC runs inside it and changes page there. Full screen is asked for THIS page (js/core/xbox.js),
  * so it stays on until the player leaves it.
  *
+ * Which device it is (build 222): Edge on an Xbox no longer always says so (the owner's One X, 2026-12-25: no "Xbox" in its name, no
+ * gamepadInputEmulation), so the player can say it: arc_dev_xbox = "1" on this device (js/core/xbox.js, the same test there).
+ *
  * Does nothing on TVs, phones and computers, and inside the frame itself. window.MYPC_XBOX = true / false forces it (tests). */
 (function () {
     'use strict';
-    var nav = window.navigator, xbox = window.MYPC_XBOX !== undefined ? !!window.MYPC_XBOX
-        : /\bXbox\b/i.test(nav.userAgent || '') || 'gamepadInputEmulation' in nav;       // that property exists only in Edge on Xbox
+    var nav = window.navigator, told = null;
+    try { told = localStorage.getItem('arc_dev_xbox'); } catch (e0) {}
+    var xbox = window.MYPC_XBOX !== undefined ? !!window.MYPC_XBOX
+        : /\bXbox\b/i.test(nav.userAgent || '') || 'gamepadInputEmulation' in nav || told === '1';       // that property exists only in Edge on Xbox
     if (!xbox || window.top !== window.self || !/^https?:$/.test(location.protocol)) return;
 
     window.MYPC_SHELL = true;                      // js/boot/loader.js: nothing to load here

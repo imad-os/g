@@ -385,6 +385,8 @@
         }
         out.push({ kind: 'action', label: t('padTest'), desc: pl.length ? t('padTestDesc') : t('devNoPad'), run: function () { sub = 'padtest'; var f = renderMain(0); if (f) Focus.focus(f); } });
         out.push({ kind: 'text', value: t('padWhy') });
+        // (build 222) Edge on an Xbox does not always say so: the player does, and can take it back
+        if (!Xbox.named && Xbox.may()) out.push({ kind: 'action', label: t('xbDevice') + ': ' + t(Xbox.on ? 'yes' : 'no'), desc: t('xbDeviceDesc'), run: function () { Xbox.tell(!Xbox.on); } });
         if (Xbox.on) out.push({ kind: 'text', value: t('xbHelp') });          // Edge on an Xbox: the pointer, "Use game controls", View held
         if (pl.length) out.push({ kind: 'text', value: padHelp(testPad()) });
     }

@@ -2,7 +2,7 @@
 var App = (function () {
     'use strict';
 
-    var dialogOpen = false, dialogYes = null, dialogNo = null, benchCancel = null;
+    var dialogOpen = false, dialogYes = null, dialogNo = null, dialogBack = null, benchCancel = null;
 
     function $(id) { return document.getElementById(id); }
 
@@ -57,7 +57,7 @@ var App = (function () {
     function screenSize() { return { w: screenW, h: screenH, tall: screenW < screenH }; }
 
     /* ---------- dialogs & toasts ---------- */
-    // opts (optional): { yes: 'Allow', no: "Don't allow", onNo: fn } (onNo also runs on Back)
+    // opts (optional): { yes: 'Allow', no: "Don't allow", onNo: fn, onBack: fn } (onNo also runs on Back, unless there is an onBack: build 222)
     // a second question while one is open waits for it (it used to replace it: the first one's answer never came, e.g. an app
     // asking for the microphone while the notifications question opened stayed paused for good)
     var waitingDialogs = [];
@@ -69,19 +69,19 @@ var App = (function () {
         $('dialog-yes').textContent = opts.yes || I18n.t('yes');
         $('dialog-no').textContent = opts.no || I18n.t('no');
         dialogYes = onYes;
-        dialogNo = opts.onNo || null;
+        dialogNo = opts.onNo || null; dialogBack = opts.onBack || null;
         dialogOpen = true;
         $('dialog-backdrop').hidden = false;
         Focus.push($('dialog'), opts.focusYes ? $('dialog-yes') : $('dialog-no'));
     }
     function closeDialog() {
         dialogOpen = false;
-        dialogNo = null;
+        dialogNo = dialogBack = null;
         $('dialog-backdrop').hidden = true;
         Focus.pop();
         if (waitingDialogs.length) setTimeout(function () { if (!dialogOpen && waitingDialogs.length) confirm.apply(null, waitingDialogs.shift()); }, 0);
     }
-    function dialogRefused() { var cb = dialogNo; closeDialog(); if (cb) cb(); }
+    function dialogRefused(back) { var cb = back === true && dialogBack || dialogNo; closeDialog(); if (cb) cb(); }
 
     // every notice uses the one toast look (js/launcher/notify.js); opts: { kind, title, id, timeout, image, onClick }
     function toast(text, opts) {
@@ -152,7 +152,7 @@ var App = (function () {
             if (!pressed) return;
             if (action === 'left' || action === 'right') Focus.move(action);
             else if (action === 'confirm' && !repeat) Focus.current() && Focus.current().click();
-            else if ((action === 'back' || action === 'cancel') && !repeat) dialogRefused();
+            else if ((action === 'back' || action === 'cancel') && !repeat) dialogRefused(true);
             return;
         }
 
@@ -564,6 +564,7 @@ var App = (function () {
             AppBoot.ready();
             try { localStorage.setItem('boot_lang', I18n.lang()); } catch (eL) {}   // the start screen's language next time (js/boot/loader.js)
             Welcome.afterBoot();
+            Xbox.look();                               // does this console give its name somewhere else? (build 222)
             Xbox.padHint();                            // an Xbox whose controller still moves Edge's pointer (js/core/xbox.js)
             Updater.background();                      // built-in copy because the server was slow at start: fetch the update now
             if (typeof BootCache !== 'undefined') BootCache.auto();   // keep this build on the TV / USB drive for weak-network starts

@@ -657,7 +657,12 @@
   controller, never `.compact`, no touch pad. Input (`XB` in input.js): **View held 0.7 s = `guide`** (the Xbox button never reaches a page), a Menu press
   over 0.5 s is Edge's, arrows / Esc sent together with the D-pad / B count once (`MIRROR_ON`), pad stick + A + B ignored while Edge's pointer moves
   (`pointing`), Edge's key codes 195-214 only when no pad is seen. B with the pointer = browser Back = one kept history step (`guard`) -> `Input.systemBack()`.
-  Names of the console's own buttons (View, Menu ☰) are allowed only in the Xbox texts. **Not proven on a real Xbox.** Tests: `MYPC_ONLY=xbox` (section 67).
+  Names of the console's own buttons (View, Menu ☰) are allowed only in the Xbox texts. It runs on the owner's One X (2026-12-25; see build 222 below). Tests: `MYPC_ONLY=xbox` (section 67).
+- **An Xbox that does not say so + a quicker controller (owner report 2026-12-25 from his One X, build 222)**: Edge there has no `Xbox` in its user agent and no `gamepadInputEmulation`: no Full screen button, games
+  got `device.kind` 'pc'. Now `Xbox.on` = named, or **told by the player** (`arc_dev_xbox` '1' / '0', this device only: in the TV backup's `SKIP`; read by `js/boot/xbox-frame.js` too: keep both tests the same). `Xbox.maybe()` (Edge on
+  Windows, not told no, not installed as an app) = the Full screen icon is there and its first press asks `Xbox.ask()`; Yes = `tell(true)`, the outer page starts again in the frame. `Xbox.look()` once per browser version: the WebGL renderer
+  and `userAgentData` may still name it. Control Panel > Gaming > "This device is an Xbox" wherever `Xbox.may()`. `App.confirm` has `onBack` (Back is no answer). **Controllers for installed apps are read every 4 ms while one runs**
+  (`Input.fastPads`, set by game-host's `setState`; computers and Xbox only, never a TV / phone): once a frame, a press reached the app a whole frame late (median age at the app's frame 16.8 -> 7.1 ms). Tests: `MYPC_ONLY=xbox` (67), `MYPC_ONLY=padlag` (69).
 - **Vibration for apps (owner request 2026-12-22, Xbox; build 221, SDK API 31)**: `MyPC.gamepad.vibrate(strong, weak, ms, dev)` / `vibrates(dev)`: the
   SDK posts `vib`, `game-host.js` plays it with `Input.vibrate` (Gamepad API `vibrationActuator`, at most 1 s) only while the app runs, so
   "Read the controllers directly" stays blocked by default (owner decision 2026-11-13). Not proven on a real Xbox. Tests: `MYPC_ONLY=vibrate` (section 68).

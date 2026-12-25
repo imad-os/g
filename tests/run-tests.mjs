@@ -405,6 +405,7 @@ async function main() {
     if (process.env.MYPC_ONLY === 'video') { await videoTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'stt') { await sttTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'accounts') { await accountTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
+    if (process.env.MYPC_ONLY === 'padlag') { await padLagTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'vibrate') { await vibrateTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'xbox') { await xboxTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
     if (process.env.MYPC_ONLY === 'cutsave') { await cutSaveTests(browser, base); await browser.close(); srv.close(); console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed'); process.exit(failures ? 1 : 0); }
@@ -4426,6 +4427,7 @@ async function main() {
     await cutSaveTests(browser, base);
     await xboxTests(browser, base);
     await vibrateTests(browser, base);
+    await padLagTests(browser, base);
     await multiSaveTests(browser, base);
     await installedAppsTests(browser, base);
 
@@ -10753,6 +10755,85 @@ async function xboxTests(browser, base) {
     const no = await pc.evaluate(() => ({ on: Xbox.on, icon: !!document.querySelector('[data-app="fullscreen"]'), shell: !!window.MYPC_SHELL, frame: !!document.getElementById('mypc-frame'), apk: !!document.querySelector('[data-app="getapp"]') }));
     check(!no.on && !no.icon && !no.shell && !no.frame && no.apk, 'a computer: no frame, no Full screen button, as before ' + JSON.stringify(no));
     await pc.context().close();
+
+    // build 222: Edge that does not say it runs on an Xbox (the owner's One X, 2026-12-25): the button is there, the first press asks, the answer stays
+    const EDGE = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36 Edg/141.0.0.0';
+    const q = await newPage(browser, base, {}, { desktop: true, ua: EDGE, viewport: { width: 960, height: 540 } });
+    const top = async () => { await q.waitForSelector('#desk-icons .dicon', { timeout: 20000 }); };
+    const dlg = () => q.evaluate(() => ({ open: !document.getElementById('dialog-backdrop').hidden, title: document.getElementById('dialog-title').textContent, yes: document.getElementById('dialog-yes').textContent, focus: document.activeElement.id }));
+    const qshot = async (n) => { if (process.env.MYPC_SHOTS) await q.screenshot({ path: path.join(process.env.MYPC_SHOTS, 'xbox-' + n + '.png') }); };
+    await q.goto(base + 'index.html'); await top(); await q.waitForTimeout(500);
+    const a0 = await q.evaluate(() => ({ on: Xbox.on, first: document.querySelector('#desk-icons .dicon').getAttribute('data-app'), kind: Device.kind(), frame: !!document.getElementById('mypc-frame') }));
+    check(!a0.on && a0.first === 'fullscreen' && a0.kind === 'pc' && !a0.frame, 'Edge without the Xbox name: Full screen is on the home screen all the same ' + JSON.stringify(a0));
+    await qshot('unnamed');
+    await q.evaluate(() => Focus.focus(document.querySelector('[data-app="fullscreen"]'))); await q.keyboard.press('Enter'); await q.waitForTimeout(300);
+    const a1 = await dlg();
+    check(a1.open && a1.title === 'Is this an Xbox?' && a1.focus === 'dialog-yes', 'its first press asks ' + JSON.stringify(a1));
+    await qshot('ask');
+    await q.keyboard.press('Escape'); await q.waitForTimeout(300);
+    check(!(await dlg()).open && await q.evaluate(() => Xbox.told() === null && Xbox.maybe() && !Xbox.isFull()), 'Back is no answer: it asks again next time');
+    await q.keyboard.press('Enter'); await q.waitForTimeout(300);
+    await q.keyboard.press('Enter');
+    await q.waitForSelector('#mypc-frame', { state: 'attached', timeout: 20000 });
+    const qf = () => q.frames().find((f) => f.parentFrame() === q.mainFrame());
+    for (let i = 0; i < 50 && !qf(); i++) await q.waitForTimeout(100);
+    await qf().waitForSelector('#desk-icons .dicon', { timeout: 20000 }); await q.waitForTimeout(500);
+    const xs = () => qf().evaluate(() => ({ on: Xbox.on, first: document.querySelector('#desk-icons .dicon').getAttribute('data-app'), focus: document.activeElement.getAttribute('data-app'), kind: Device.kind(), full: Xbox.isFull() }));
+    let a2 = await xs();
+    check(a2.on && a2.first === 'fullscreen' && a2.focus === 'fullscreen' && a2.kind === 'xbox', 'Yes: My PC starts again as on an Xbox, Full screen first and focused, games hear "xbox" ' + JSON.stringify(a2));
+    await q.keyboard.press('Enter'); await q.waitForTimeout(500);
+    a2 = await xs(); check(a2.full, 'and the next press is full screen');
+    await qshot('told');
+    await qf().evaluate(() => document.querySelector('[data-game="blocks"]').click());
+    await qf().waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 });
+    check(await qf().evaluate(() => Xbox.isFull() && Device.kind()) === 'xbox', 'a game opens, still full screen, still an Xbox');
+    check(await qf().evaluate(() => { const d = JSON.stringify(Object.keys(localStorage)); return /arc_dev_xbox/.test(d); }) && !/arc_dev_xbox/.test(await qf().evaluate(() => JSON.stringify(Backup.snapshot()))), 'the answer stays on this device');
+    // taken back in Control Panel > Gaming
+    await q.goto(base + 'index.html');
+    for (let i = 0; i < 50 && !qf(); i++) await q.waitForTimeout(100);
+    await qf().waitForSelector('#desk-icons .dicon', { timeout: 20000 });
+    check((await xs()).on, 'the next start knows it');
+    await qf().evaluate(() => Win.open('settings', 'gaming')); await q.waitForTimeout(500);
+    check(/This device is an Xbox: Yes/.test(await qf().evaluate(() => document.getElementById('window').textContent)), 'Control Panel > Gaming shows it');
+    await qshot('gaming2');
+    await qf().evaluate(() => { [...document.querySelectorAll('#window [data-focus]')].find((x) => /This device is an Xbox/.test(x.textContent)).click(); });
+    await q.waitForFunction(() => !document.getElementById('mypc-frame') && document.querySelector('#desk-icons .dicon'), null, { timeout: 20000 });
+    check(await q.evaluate(() => !Xbox.on && Xbox.told() === false && !document.querySelector('[data-app="fullscreen"]')), 'and takes it back: a computer again');
+    check(q.errors.length === 0, 'no page errors ' + q.errors.join('; '));
+    await q.context().close();
+}
+
+// 69. How old the stick is when an app draws (build 222, owner on an Xbox: "60 fps but it feels delayed"): the made-up stick's value IS the time it was read
+// at, so the app sees in each of its frames how long ago My PC looked at the controller. MYPC_ONLY=padlag
+async function padLagTests(browser, base) {
+    console.log('69. The controller to an app: how old the stick is when the app draws a frame');
+    const APP = 'https://apps.example.test/pl/';
+    const doc = { id: 'pl', name: 'Lag', description: 'x', url: APP, entry: APP + 'index.html', icon: '', type: 'game', version: '1.0.0', enabled: true, order: 0, config: {} };
+    const HTML = `<!doctype html><meta charset=utf-8><body style="background:#246"><script src="${OLD_HOSTED}sdk/mypc-sdk.js"></script><script>
+        MyPC.init({ onInit: function () { MyPC.ready(); }, onStart: function () {}, onPause: function () {}, onResume: function () {}, onDestroy: function () {} });
+        window.__age = []; (function f() { requestAnimationFrame(f); if (!MyPC.info() || !MyPC.gamepad.pads().length) return; var v = MyPC.gamepad.axis(0), n = (performance.timeOrigin + performance.now()) % 1000, a = n - (v + 1) * 500; if (v) __age.push(a < -500 ? a + 1000 : a); })();
+    <\/script>`;
+    const page = await newPage(browser, base, { apps: { pl: doc } }, { desktop: true, viewport: { width: 1280, height: 720 } });
+    await routeHosted(page, { offline: true });
+    await page.route(OLD_HOSTED + 'sdk/mypc-sdk.js', (r) => r.fulfill({ status: 200, contentType: 'application/javascript', headers: { 'Access-Control-Allow-Origin': '*' }, body: fs.readFileSync(path.join(ROOT, 'sdk', 'mypc-sdk.js')) }));
+    await page.context().route(APP + '**', (r) => r.fulfill({ status: 200, contentType: 'text/html', headers: { 'Access-Control-Allow-Origin': '*' }, body: HTML }));
+    await page.addInitScript(() => {
+        const b = []; for (let k = 0; k < 17; k++) b.push({ pressed: false, value: 0 });
+        const p = { index: 0, id: 'Xbox Wireless Controller (STANDARD GAMEPAD Vendor: 045e Product: 0b13)', connected: true, mapping: 'standard', buttons: b, axes: [0, 0, 0, 0], timestamp: 1 };
+        window.__reads = 0;
+        navigator.getGamepads = () => { window.__reads++; if (window.__go) p.axes[0] = ((performance.timeOrigin + performance.now()) % 1000) / 500 - 1; return [p]; };
+    });
+    await page.addInitScript((a) => { if (window.top !== window || !/^http:/.test(location.protocol)) return; localStorage.setItem('arc_dev_installed', JSON.stringify([{ id: a.id, at: 1 }])); localStorage.setItem('arc_dev_catalog', JSON.stringify([a])); }, doc);
+    await page.goto(base + 'index.html?play=app-pl');
+    await page.waitForFunction(() => window.GameHost && GameHost.state() === 'running', null, { timeout: 20000 });
+    const f = page.frames().find((x) => x.url().indexOf(APP) === 0);
+    await f.waitForFunction(() => window.MyPC && MyPC.info() && MyPC.gamepad.pads().length === 1, null, { timeout: 8000 });
+    await page.evaluate(() => { window.__go = true; }); await page.waitForTimeout(500);
+    await f.evaluate(() => { __age.length = 0; }); const r0 = await page.evaluate(() => window.__reads), t0 = Date.now(); await page.waitForTimeout(5000);
+    const a = await f.evaluate(() => { const l = __age.slice().sort((x, y) => x - y); return { n: l.length, med: +l[l.length >> 1].toFixed(1), p90: +l[Math.floor(l.length * 0.9)].toFixed(1) }; });
+    a.reads = Math.round((await page.evaluate(() => window.__reads) - r0) / ((Date.now() - t0) / 1000));
+    check(a.n > 100 && a.med < 8, 'the stick is at most half a frame old when the app draws ' + JSON.stringify(a));
+    await page.context().close();
 }
 
 // 68. MyPC.gamepad.vibrate (API 31, build 221): My PC vibrates the controller for an app that cannot reach it. MYPC_ONLY=vibrate

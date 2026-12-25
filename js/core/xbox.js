@@ -1,6 +1,9 @@
 /* My PC on an Xbox: Microsoft Edge on the console, at https://pc.geekspro.us (owner request 2026-12-22, build 220).
  *
- *   Xbox.on                     this is an Xbox
+ *   Xbox.on                     this is an Xbox (its browser says so, or the player did)
+ *   Xbox.maybe()                Edge on Windows that does not say what it runs on: an Xbox or a computer (build 222)
+ *   Xbox.ask()                  "Is this an Xbox?": yes = remembered on this device and My PC starts again as on an Xbox
+ *   Xbox.told() / tell(v)       what the player said: true | false | null; tell() starts My PC again
  *   Xbox.isFull() / can()       full screen now / possible
  *   Xbox.enter(cb) / exit()     cb(true | false); full screen of the page around My PC (js/boot/xbox-frame.js), so it stays on
  *   Xbox.toggle()               the desktop's "Full screen" button: enter or leave, and a card that says what to do if Edge refuses
@@ -16,7 +19,44 @@
 var Xbox = (function () {
     'use strict';
     var nav = window.navigator, hooks = [], armed = false;
-    var on = window.MYPC_XBOX !== undefined ? !!window.MYPC_XBOX : /\bXbox\b/i.test(nav.userAgent || '') || 'gamepadInputEmulation' in nav;
+    // Edge on an Xbox used to have "Xbox" in its name; the owner's One X no longer does (2026-12-25), and gamepadInputEmulation was gone
+    // too: My PC took it for a computer. So the player can say it, on this device only (js/boot/xbox-frame.js reads the same key).
+    var TOLD = 'arc_dev_xbox', LOOKED = 'arc_dev_xbox_seen';
+    function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+    function put(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+    var named = /\bXbox\b/i.test(nav.userAgent || '') || 'gamepadInputEmulation' in nav;
+    var on = window.MYPC_XBOX !== undefined ? !!window.MYPC_XBOX : named || get(TOLD) === '1';
+    function told() { var v = get(TOLD); return v === '1' ? true : v === '0' ? false : null; }
+    // may(): nothing says it is something else; Control Panel > Gaming can always tell My PC it is an Xbox there
+    function may() { return !window.tizen && !window.MyPCNative && /^https?:$/.test(location.protocol) && !/Android|iPhone|iPad|Macintosh|X11|Linux|CrOS|Tizen|Web0S|Firefox/i.test(nav.userAgent || ''); }
+    function edge() { return !window.tizen && !window.MyPCNative && /Windows NT/.test(nav.userAgent || '') && /\bEdge?\//.test(nav.userAgent || '') && /^https?:$/.test(location.protocol); }
+    function maybe() {
+        if (on || window.MYPC_XBOX !== undefined || !edge() || told() === false) return false;
+        try { if (window.matchMedia('(display-mode: standalone)').matches) return false; } catch (e) {}      // installed as an app: a computer
+        return true;
+    }
+    function tell(v) {
+        put(TOLD, v ? '1' : '0');
+        // the page around My PC decides (js/boot/xbox-frame.js): that one starts again
+        var w = window; try { if (window.top.MYPC_SHELL) w = window.top; } catch (e) {}
+        w.location.reload();
+    }
+    function ask() {
+        App.confirm(I18n.t('xbAskTitle'), I18n.t('xbAskText'), function () { tell(true); },
+                    { yes: I18n.t('xbAskYes'), no: I18n.t('xbAskNo'), focusYes: true, onNo: function () { put(TOLD, '0'); toggle(); }, onBack: function () {} });      // (Back: no answer, asked again next time)
+    }
+    // other places where the console may still give its name: looked at once per browser version, and remembered
+    function look() {
+        if (!maybe() || get(LOOKED) === nav.userAgent) return;
+        put(LOOKED, nav.userAgent);
+        function hit(s) { if (/xbox|srakmd/i.test(String(s)) && told() === null) tell(true); }
+        try {
+            var g = document.createElement('canvas').getContext('webgl'), x = g && g.getExtension('WEBGL_debug_renderer_info');
+            if (x) hit(g.getParameter(x.UNMASKED_RENDERER_WEBGL));
+            var l = g && g.getExtension('WEBGL_lose_context'); if (l) l.loseContext();
+        } catch (e) {}
+        try { nav.userAgentData.getHighEntropyValues(['model', 'platform', 'platformVersion', 'formFactors']).then(function (v) { hit(JSON.stringify(v)); }, function () {}); } catch (e) {}
+    }
 
     // the page around My PC when it is ours, else this one
     function doc() { try { if (window.top.document) return window.top.document; } catch (e) {} return document; }
@@ -147,6 +187,6 @@ var Xbox = (function () {
         window.addEventListener('pagehide', function () { try { d0.removeEventListener('fullscreenchange', changed); } catch (e) {} });
     }
 
-    return { on: on, can: can, isFull: isFull, enter: enter, exit: exit, toggle: toggle, claim: claim, padHint: padHint, gameHint: gameHint, leave: leave,
+    return { on: on, named: named, may: may, maybe: maybe, ask: ask, told: told, tell: tell, look: look, can: can, isFull: isFull, enter: enter, exit: exit, toggle: toggle, claim: claim, padHint: padHint, gameHint: gameHint, leave: leave,
         onChange: function (fn) { hooks.push(fn); }, _armed: function () { return armed; }, _guarded: function () { return guarded; } };
 })();

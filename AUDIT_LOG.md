@@ -5,6 +5,16 @@ left for later. Newest audit first. Each audit lists its build and how to re-run
 
 ---
 
+## Fix: the Xbox not recognised, the controller a frame late (2026-12-25, build 222)
+Owner, from the real Xbox One X: "it doesn't recognise the xbox, it doesn't show the full screen button ... 60 fps but it feels delayed".
+
+- Edge on that console gives neither of the two signs build 220 looked for, so My PC took it for a computer. What it sends instead is not known here (its exact name comes with the next error or bug report). So it no longer
+  hangs on a sign alone: Full screen is on the home screen of every Edge on Windows, and its first press asks "Is this an Xbox?" (remembered on this device; Control Panel > Gaming changes it).
+- The controller was read once a frame and handed on by message, which made every press a whole frame late for an app: now every 4 ms while an app runs, on computers and the Xbox only.
+- Checked in Chromium with the user agent of Edge on Windows, not on the console. Tests: `MYPC_ONLY=xbox` (section 67), `MYPC_ONLY=padlag` (section 69).
+
+---
+
 ## Feature: My PC on an Xbox + audit 2 (2026-12-22, build 220)
 Owner: "add support of Xbox, it will run from the Edge browser of an Xbox One; support its controller; when an Xbox is detected show a new
 button on the home screen to go full screen; also check the whole app for more improvements and bug fixes".

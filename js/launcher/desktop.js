@@ -176,7 +176,7 @@ var Desktop = (function () {
         cbMap = null;
         function add(kind, item) { if (item && onHome(item.id)) box.appendChild(button('dicon', kind, item, true)); }
         box.innerHTML = '';
-        if (Xbox.on && Xbox.can()) box.appendChild(fullButton());        // first: the one to press before playing
+        if ((Xbox.on || Xbox.maybe()) && Xbox.can()) box.appendChild(fullButton());        // first: the one to press before playing
         add('app', appById('explorer'));
         add('app', appById('browser'));
         add('app', appById('store'));
@@ -314,10 +314,11 @@ var Desktop = (function () {
         return b;
     }
 
-    // Full screen (owner request 2026-12-22, build 220): only on an Xbox, where Edge's bars stay around My PC until it is asked
+    // Full screen (owner request 2026-12-22, build 220): on an Xbox, where Edge's bars stay around My PC until it is asked. Build 222: also where
+    // Edge does not say what it runs on; there the first press asks if it is an Xbox (Xbox.ask)
     function fullButton() {
         var full = Xbox.isFull(), b = button('dicon', 'app', { id: 'fullscreen', icon: full ? 'fullexit' : 'fullscreen', label: full ? 'xbFullExit' : 'xbFull' }, true);
-        b.onclick = function () { closeStart(true); Xbox.toggle(); };
+        b.onclick = function () { closeStart(true); if (Xbox.maybe()) Xbox.ask(); else Xbox.toggle(); };
         return b;
     }
     if (Xbox.on) Xbox.onChange(function () {                 // on or off (also by Edge itself): the same button says the other thing

@@ -3,7 +3,8 @@
 A Samsung Smart TV (Tizen) web app (formerly "Arcade"): a dark Windows 11 style desktop with apps,
 seven built-in games and installable apps/games, playable with the TV remote, a gamepad or a
 keyboard. It also runs in any desktop browser. On an **Xbox**, open
-https://pc.geekspro.us/ in Microsoft Edge: a **Full screen** button is the first icon of the desktop, and holding
+https://pc.geekspro.us/ in Microsoft Edge: a **Full screen** button is the first icon of the desktop (answer **Yes** when it
+asks "Is this an Xbox?": Edge does not always say so), and holding
 the **View** button opens My PC's menu over a game.
 
 **Make a new app or game:** give `https://imad-os.github.io/g/sdk/GUIDE.md` and a description of

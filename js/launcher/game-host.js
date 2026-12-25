@@ -20,7 +20,7 @@ var GameHost = (function () {
     var LOAD_TIMEOUT_MS = 60000, LOAD_MAX_MS = 60 * 60000, FILE_TIMEOUT_MS = 10000, USB_SILENT_MS = +(window.MYPC_USB_SILENT_MS || 30000);   // USB_SILENT_MS: the installed USB copy's page said nothing = online
 
     var state = 'idle';         // idle | loading | running | paused | error
-    function setState(s) { state = s; if (typeof TouchPad !== 'undefined') TouchPad.state(s); }
+    function setState(s) { state = s; Input.fastPads(s === 'running'); if (typeof TouchPad !== 'undefined') TouchPad.state(s); }
     var game = null, base = '', triedBundled = false, triedUsb = false;
     var iframe = null, api = null, gameWin = null, loadTimer = 0, loadMax = 0, onExitCb = null;
     var pauseItems = [], loadSeq = 0;

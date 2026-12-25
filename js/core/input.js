@@ -583,6 +583,15 @@ var Input = (function () {
         poll();
         rafId = requestAnimationFrame(selfLoop);
     }
+    // (build 222, owner on an Xbox: "60 fps but it feels delayed") an installed app gets the controller by message: read once a frame here, a press reached the
+    // app after its own frame had begun, so everything came one whole frame (17 ms) late. While an app runs the pads are read every 4 ms; on a
+    // computer and an Xbox only (a TV's processor is small and its remote is no controller).
+    var FAST_MS = 4, fastT = 0, fastOn = false, FAST_OK = !window.tizen && !/Android|Tizen|Web0S|SMART-TV|SmartTV/i.test(navigator.userAgent || '');
+    function fast(on) {
+        fastOn = !!on && FAST_OK;
+        if (fastOn && !fastT) fastT = setInterval(function () { if (!externalPoll && pads && rawFn) poll(); }, FAST_MS);
+        else if (!fastOn && fastT) { clearInterval(fastT); fastT = 0; }
+    }
     function ensureLoop() { if (!rafId && !externalPoll && pads) rafId = requestAnimationFrame(selfLoop); }
 
     function connected() {
@@ -766,6 +775,7 @@ var Input = (function () {
         lastDevice: function () { return lastDev; },
         tvBack: function () { return backTv; },          // the last Back pressed was the TV remote's (not Esc / Backspace)
         poll: poll,
+        fastPads: fast,                      // (on): an installed app plays: the controllers read every 4 ms (js/launcher/game-host.js setState)
         setExternalPoll: function (on) { externalPoll = on; if (!on) ensureLoop(); },
         releaseAll: releaseAll,
         device: function () { return device; },

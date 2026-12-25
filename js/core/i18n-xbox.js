@@ -4,6 +4,9 @@
     'use strict';
     I18n.add({
         en: {
+            xbAskTitle: 'Is this an Xbox?', xbAskYes: 'Yes, an Xbox', xbAskNo: 'No, a computer',
+            xbAskText: 'Edge does not say which device it runs on. On an Xbox, My PC starts again with its Xbox controls; then press Full screen once more.',
+            xbDevice: 'This device is an Xbox', xbDeviceDesc: 'Changes the controls, the full screen button and the games\' graphics settings. My PC starts again.',
             xbFull: 'Full screen', xbFullExit: 'Exit full screen',
             xbFullTitle: 'Edge wants a click for full screen',
             xbFullHow: 'Hold the Menu button (☰) to get Edge\'s pointer back, then press A anywhere on My PC: it goes full screen.',
@@ -15,6 +18,9 @@
             xbExitTitle: 'To close My PC', xbExitHow: 'Press the Xbox button and leave Edge, or press B now to go back in Edge.'
         },
         fr: {
+            xbAskTitle: 'Est-ce une Xbox ?', xbAskYes: 'Oui, une Xbox', xbAskNo: 'Non, un ordinateur',
+            xbAskText: 'Edge n’indique pas sur quel appareil il tourne. Sur une Xbox, My PC redémarre avec ses commandes Xbox ; appuyez ensuite encore une fois sur Plein écran.',
+            xbDevice: 'Cet appareil est une Xbox', xbDeviceDesc: 'Change les commandes, le bouton plein écran et les réglages graphiques des jeux. My PC redémarre.',
             xbFull: 'Plein écran', xbFullExit: 'Quitter le plein écran',
             xbFullTitle: 'Edge attend un clic pour le plein écran',
             xbFullHow: 'Maintenez le bouton Menu (☰) pour retrouver le pointeur d’Edge, puis appuyez sur A n’importe où dans My PC : il passe en plein écran.',
@@ -26,6 +32,9 @@
             xbExitTitle: 'Pour fermer My PC', xbExitHow: 'Appuyez sur le bouton Xbox et quittez Edge, ou appuyez sur B maintenant pour revenir en arrière dans Edge.'
         },
         es: {
+            xbAskTitle: '¿Es una Xbox?', xbAskYes: 'Sí, una Xbox', xbAskNo: 'No, un ordenador',
+            xbAskText: 'Edge no dice en qué dispositivo funciona. En una Xbox, My PC se reinicia con sus controles de Xbox; después pulsa otra vez Pantalla completa.',
+            xbDevice: 'Este dispositivo es una Xbox', xbDeviceDesc: 'Cambia los controles, el botón de pantalla completa y los ajustes gráficos de los juegos. My PC se reinicia.',
             xbFull: 'Pantalla completa', xbFullExit: 'Salir de pantalla completa',
             xbFullTitle: 'Edge pide un clic para la pantalla completa',
             xbFullHow: 'Mantén pulsado el botón Menú (☰) para recuperar el puntero de Edge y pulsa A en cualquier parte de My PC: pasa a pantalla completa.',
@@ -37,6 +46,9 @@
             xbExitTitle: 'Para cerrar My PC', xbExitHow: 'Pulsa el botón Xbox y sal de Edge, o pulsa B ahora para volver atrás en Edge.'
         },
         ar: {
+            xbAskTitle: 'هل هذا جهاز Xbox؟', xbAskYes: 'نعم، Xbox', xbAskNo: 'لا، حاسوب',
+            xbAskText: 'لا يذكر Edge الجهاز الذي يعمل عليه. على جهاز Xbox يبدأ My PC من جديد بعناصر تحكم Xbox، ثم اضغط «ملء الشاشة» مرة أخرى.',
+            xbDevice: 'هذا الجهاز Xbox', xbDeviceDesc: 'يغيّر عناصر التحكم وزر ملء الشاشة وإعدادات رسومات الألعاب. يبدأ My PC من جديد.',
             xbFull: 'ملء الشاشة', xbFullExit: 'الخروج من ملء الشاشة',
             xbFullTitle: 'يطلب Edge نقرة لعرض ملء الشاشة',
             xbFullHow: 'اضغط مطولًا على زر القائمة (☰) لاستعادة مؤشر Edge، ثم اضغط A في أي مكان في My PC ليملأ الشاشة.',
